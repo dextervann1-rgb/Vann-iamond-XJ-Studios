@@ -21,9 +21,11 @@ import {
   History,
   Accessibility,
   Film,
+  Flame,
   MonitorPlay,
 } from 'lucide-react';
 import { PRESETS, PRESET_ORDER, RELIC_SPECIMENS, SPATIAL_BLOCKS } from '../data/presets';
+import { StudioPlanId } from './PricingModal';
 import {
   CameraAction,
   DockTab,
@@ -41,6 +43,8 @@ interface ControlDockProps {
   qualityTier: QualityTier;
   autoDegraded: boolean;
   captureCount: number;
+  activePlan: StudioPlanId;
+  walletLabel?: string | null;
   hasSavedLook: boolean;
   tourActive: boolean;
   tourProgress: number;
@@ -65,6 +69,10 @@ interface ControlDockProps {
   onSelectSpecimen: (id: RelicSpecimenId) => void;
   onOpenLegal: (topic: 'privacy' | 'terms' | 'rwa') => void;
   onOpenNftStudio: () => void;
+  onOpenFxStudio: () => void;
+  onOpenPricing: () => void;
+  onOpenWalletConnect: () => void;
+  onOpenScorecard: () => void;
   onEnterScreensaver: () => void;
   onOpenShortcuts: () => void;
 }
@@ -76,6 +84,8 @@ export function ControlDock({
   qualityTier,
   autoDegraded,
   captureCount,
+  activePlan,
+  walletLabel,
   hasSavedLook,
   tourActive,
   tourProgress,
@@ -94,10 +104,14 @@ export function ControlDock({
   onSelectSpecimen,
   onOpenLegal,
   onOpenNftStudio,
+  onOpenFxStudio,
+  onOpenPricing,
+  onOpenWalletConnect,
+  onOpenScorecard,
   onEnterScreensaver,
   onOpenShortcuts,
 }: ControlDockProps) {
-  const sovereignUnlocked = captureCount >= 5;
+  const sovereignUnlocked = captureCount >= 5 || activePlan === 'sovereign';
 
   return (
     <div className="fixed bottom-0 inset-x-0 z-20 pointer-events-none flex flex-col items-center pb-1.5 md:pb-2.5 px-3">
@@ -175,7 +189,7 @@ export function ControlDock({
             })}
           </div>
 
-          {/* Right Quick Actions (Sound-Field Cmd+K, Share, Capture) */}
+          {/* Right Quick Actions (Sound-Field Cmd+K, HD FX GIF, NFT Studio, Share, Capture) */}
           <div className="hidden md:flex items-center gap-1.5 shrink-0">
             <button
               type="button"
@@ -184,7 +198,7 @@ export function ControlDock({
               }
               aria-pressed={settings.soundEnabled}
               aria-label="Toggle generative sound-field (Command or Control K)"
-              className={`flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
                 settings.soundEnabled
                   ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200'
                   : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'
@@ -195,35 +209,45 @@ export function ControlDock({
               ) : (
                 <VolumeX className="w-3.5 h-3.5" />
               )}
-              <span>Sound-Field</span>
+              <span>Audio</span>
               <span className="font-mono text-[10px] text-slate-400">⌘K</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenFxStudio}
+              aria-label="Open 7-second HD FX Meme & Emoji GIF Studio"
+              className="flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-slate-900 border border-slate-800 text-slate-200 hover:text-white hover:border-cyan-500/60 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Flame className="w-3.5 h-3.5 text-amber-300" />
+              <span>HD FX</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenNftStudio}
               aria-label="Open NFT Motion, Audio and OpenSea Studio"
-              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-slate-900 border border-slate-800 text-slate-200 hover:text-white hover:border-slate-700 transition-colors whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-slate-900 border border-slate-800 text-slate-200 hover:text-white hover:border-slate-700 transition-colors whitespace-nowrap shrink-0"
             >
               <Film className="w-3.5 h-3.5 text-cyan-300" />
-              <span>NFT Studio</span>
+              <span>NFT</span>
             </button>
 
             <button
               type="button"
               onClick={onShareLook}
               aria-label="Copy shareable link for current look"
-              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-slate-900 border border-slate-800 text-slate-200 hover:text-white hover:border-slate-700 transition-colors whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-slate-900 border border-slate-800 text-slate-200 hover:text-white hover:border-slate-700 transition-colors whitespace-nowrap shrink-0"
             >
               <Link2 className="w-3.5 h-3.5" />
-              <span>Share Look</span>
+              <span>Share</span>
             </button>
 
             <button
               type="button"
               onClick={onCapture}
               aria-label="Capture studio shot"
-              className="flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg text-xs font-semibold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition-colors whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition-colors whitespace-nowrap shrink-0"
             >
               <Camera className="w-3.5 h-3.5" />
               <span>Capture</span>
@@ -294,7 +318,9 @@ export function ControlDock({
                 <div className="flex items-center gap-1 overflow-x-auto">
                   {RELIC_SPECIMENS.map((spec) => {
                     const unlocked =
-                      spec.unlockedByDefault || captureCount >= spec.capturesToUnlock;
+                      spec.unlockedByDefault ||
+                      captureCount >= spec.capturesToUnlock ||
+                      activePlan === 'sovereign';
                     const active = settings.specimenId === spec.id;
                     return (
                       <button
@@ -727,6 +753,32 @@ export function ControlDock({
           className="hover:text-slate-200 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
         >
           RWA+ Disclosure
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={onOpenWalletConnect}
+          className={`underline-offset-2 hover:underline transition-colors whitespace-nowrap ${
+            walletLabel ? 'text-emerald-300 hover:text-emerald-200' : 'hover:text-slate-200'
+          }`}
+        >
+          {walletLabel ? `Base · ${walletLabel}` : 'Base / WalletConnect'}
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={onOpenPricing}
+          className="hover:text-slate-200 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
+        >
+          Plans
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={onOpenScorecard}
+          className="hover:text-slate-200 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
+        >
+          Scorecard
         </button>
         <span aria-hidden="true">·</span>
         <button

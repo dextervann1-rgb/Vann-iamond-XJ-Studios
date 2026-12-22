@@ -7,11 +7,15 @@ import {
   Film,
   Music,
   Plus,
+  Repeat,
+  ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   Video,
   Volume2,
   VolumeX,
+  Wallet,
   X,
 } from 'lucide-react';
 import { PRESETS, RELIC_SPECIMENS } from '../data/presets';
@@ -24,6 +28,7 @@ import {
   OPENSEA_STUDIO_CREATE_URL,
   recordCanvasMotionNft,
 } from '../lib/nftStudio';
+import { ConnectedWalletState, formatShortAddress } from '../lib/walletConnect';
 import { CameraPose, PresetId, ViewerSettings } from '../types/viewer';
 
 interface NftStudioModalProps {
@@ -31,6 +36,7 @@ interface NftStudioModalProps {
   settings: ViewerSettings;
   audioEngine: RelicAudioEngine;
   listings: NftListingRecord[];
+  wallet: ConnectedWalletState | null;
   shareUrl: string;
   getCanvas: () => HTMLCanvasElement | null;
   captureSnapshot: () => string | null;
@@ -41,6 +47,8 @@ interface NftStudioModalProps {
   onSaveListing: (record: NftListingRecord) => void;
   onDeleteListing: (id: string) => void;
   onUploadGlbToStage: (file: File) => Promise<{ ok: boolean; message: string }>;
+  onOpenWalletConnect: () => void;
+  onOpenFxStudio: () => void;
 }
 
 type StudioTab = 'mint' | 'upload' | 'listings';
@@ -50,6 +58,7 @@ export function NftStudioModal({
   settings,
   audioEngine,
   listings,
+  wallet,
   shareUrl,
   getCanvas,
   captureSnapshot,
@@ -59,6 +68,8 @@ export function NftStudioModal({
   onSaveListing,
   onDeleteListing,
   onUploadGlbToStage,
+  onOpenWalletConnect,
+  onOpenFxStudio,
 }: NftStudioModalProps) {
   const [tab, setTab] = useState<StudioTab>('mint');
   const specimen =
@@ -69,17 +80,18 @@ export function NftStudioModal({
   const [title, setTitle] = useState(`${specimen.name} — ${preset.storyName} Edition`);
   const [collectionName, setCollectionName] = useState('VannÐiamond XJ Relics');
   const [description, setDescription] = useState(
-    `${specimen.name} (${specimen.caratWeight}, ${specimen.clarityGrade}) rendered in ${preset.storyName} lighting by VannÐiamond XJ Studios (Vann Family Ventures LLC).`
+    `${specimen.name} (${specimen.caratWeight}, ${specimen.clarityGrade}) rendered in ${preset.storyName} lighting by VannÐiamond XJ Studios. 100% Creator-Owned.`
   );
-  const [chain, setChain] = useState<NftChain>('Ethereum');
-  const [priceEth, setPriceEth] = useState('0.45');
+  const [chain, setChain] = useState<NftChain>('Base');
+  const [priceEth, setPriceEth] = useState('0.08');
   const [royaltyPct, setRoyaltyPct] = useState(5);
   const [openSeaUrl, setOpenSeaUrl] = useState(OPENSEA_STUDIO_CREATE_URL);
 
-  // Motion & Audio capabilities
+  // Motion & Audio capabilities (strictly capped at 7s max with Loop On/Off)
   const [includeMotion, setIncludeMotion] = useState(true);
+  const [loopEnabled, setLoopEnabled] = useState(true);
   const [includeAudio, setIncludeAudio] = useState(true);
-  const [durationSec, setDurationSec] = useState<5 | 10 | 15>(5);
+  const [durationSec, setDurationSec] = useState<3 | 5 | 7>(5);
 
   // Recording state
   const [recording, setRecording] = useState(false);
@@ -250,11 +262,14 @@ export function NftStudioModal({
       collectionName: collectionName.trim() || 'VannÐiamond XJ Relics',
       description: description.trim(),
       chain,
-      priceEth: priceEth.trim() || '0.45',
+      priceEth: priceEth.trim() || '0.08',
       royaltyPct,
       hasMotion: includeMotion,
+      loopEnabled,
+      durationSec,
       hasAudio: includeAudio,
       harmonicHz: audioEngine.getHarmonicHz(),
+      creatorAddress: wallet?.address,
       preset: settings.preset,
       specimenId: settings.specimenId,
       previewDataUrl: preview,
@@ -315,32 +330,77 @@ export function NftStudioModal({
           </div>
         </div>
 
-        {/* Workspace Tabs */}
-        <div className="flex items-center gap-1 px-5 pt-3 pb-3 border-b border-slate-800/80 overflow-x-auto">
-          {(
-            [
-              { id: 'mint', label: 'Create Motion & Audio NFT', icon: Film },
-              { id: 'upload', label: 'Upload & List Your NFT', icon: Upload },
-              { id: 'listings', label: `My Listings (${listings.length})`, icon: FileJson },
-            ] as const
-          ).map(({ id, label, icon: Icon }) => (
+        {/* Workspace Tabs + Optional Wallet / Creator Ownership Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-3 pb-3 border-b border-slate-800/80">
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {(
+              [
+                { id: 'mint', label: 'Create Motion & Audio NFT', icon: Film },
+                { id: 'upload', label: 'Upload & List Your NFT', icon: Upload },
+                { id: 'listings', label: `My Listings (${listings.length})`, icon: FileJson },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  tab === id
+                    ? 'bg-slate-100 text-slate-950'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
             <button
-              key={id}
               type="button"
-              onClick={() => setTab(id)}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                tab === id
-                  ? 'bg-slate-100 text-slate-950'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              onClick={() => {
+                onClose();
+                onOpenFxStudio();
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 border border-slate-700 text-cyan-200 hover:border-cyan-400 transition-colors whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>7s HD FX GIF</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenWalletConnect}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                wallet
+                  ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
+                  : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-slate-500'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{label}</span>
+              <Wallet className="w-3.5 h-3.5" />
+              <span>
+                {wallet ? formatShortAddress(wallet.address) : 'Base / WalletConnect (Optional)'}
+              </span>
             </button>
-          ))}
+          </div>
         </div>
 
         <div className="p-5 space-y-5">
+          {/* 100% Creator Ownership & No-Wallet-Required Banner */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/75 border border-slate-800 px-3.5 py-2.5 text-xs">
+            <div className="flex items-center gap-2 text-slate-200">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                <strong>100% Owned by You</strong> · No wallet required to create, export, or list for sale · Zero studio commission
+              </span>
+            </div>
+            {wallet && (
+              <span className="font-mono text-[11px] text-cyan-300">
+                Owner Tag: {formatShortAddress(wallet.address)} ({wallet.chainName})
+              </span>
+            )}
+          </div>
           {/* TAB 1 & TAB 2: CREATE OR UPLOAD NFT */}
           {(tab === 'mint' || tab === 'upload') && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -398,11 +458,11 @@ export function NftStudioModal({
                       </button>
                     </div>
 
-                    {/* Duration Selector */}
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-slate-300">Clip Length</span>
+                    {/* Duration Selector (Strictly 7s Max) + Loop On/Off */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-300">Clip Length (7s max)</span>
                       <div className="flex items-center gap-1">
-                        {([5, 10, 15] as const).map((sec) => (
+                        {([3, 5, 7] as const).map((sec) => (
                           <button
                             key={sec}
                             type="button"
@@ -414,11 +474,28 @@ export function NftStudioModal({
                                 : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-600'
                             }`}
                           >
-                            {sec}s
+                            {sec === 7 ? '7s max' : `${sec}s`}
                           </button>
                         ))}
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setLoopEnabled((v) => !v)}
+                      aria-pressed={loopEnabled}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-medium transition-colors ${
+                        loopEnabled
+                          ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-100'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Repeat className="w-3.5 h-3.5" />
+                        <span>Seamless Loop Playback</span>
+                      </span>
+                      <span className="font-mono text-[11px]">{loopEnabled ? 'LOOP ON' : 'PLAY ONCE'}</span>
+                    </button>
 
                     {/* Record Button or Progress */}
                     {recording ? (
@@ -481,13 +558,13 @@ export function NftStudioModal({
                         <video
                           src={recordedVideoUrl}
                           controls
-                          loop
+                          loop={loopEnabled}
                           playsInline
                           className="w-full rounded-lg border border-slate-800 bg-black max-h-48"
                         />
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] text-emerald-300">
-                            Ready for OpenSea animation_url upload
+                            {durationSec}s {loopEnabled ? 'looping' : 'one-shot'} clip ready for OpenSea
                           </span>
                           <button
                             type="button"
@@ -631,9 +708,9 @@ export function NftStudioModal({
                       onChange={(e) => setChain(e.target.value as NftChain)}
                       className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
                     >
+                      <option value="Base">Base (Low Gas)</option>
                       <option value="Ethereum">Ethereum</option>
                       <option value="Polygon">Polygon</option>
-                      <option value="Base">Base</option>
                     </select>
                   </label>
 
@@ -770,7 +847,11 @@ export function NftStudioModal({
                           <div className="mt-1 text-[11px] text-slate-400 flex flex-wrap items-center gap-1.5">
                             <span>{item.chain}</span>
                             <span aria-hidden="true">·</span>
-                            <span>{item.hasMotion ? 'Motion Enabled' : 'Static'}</span>
+                            <span>
+                              {item.hasMotion
+                                ? `${Math.min(7, item.durationSec ?? 5)}s ${item.loopEnabled === false ? 'One-Shot' : 'Loop'}`
+                                : 'Static'}
+                            </span>
                             <span aria-hidden="true">·</span>
                             <span>
                               {item.hasAudio ? `Audio ${item.harmonicHz}Hz` : 'Silent'}
@@ -779,7 +860,7 @@ export function NftStudioModal({
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => handleDownloadMetadata(item)}
@@ -795,9 +876,29 @@ export function NftStudioModal({
                                 }
                                 className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 text-slate-200 hover:bg-slate-700"
                               >
-                                Audio .WAV
+                                .WAV
                               </button>
                             )}
+                            <a
+                              href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(
+                                `Just created "${item.title}" (${item.priceEth} ETH on ${item.chain}) at VannÐiamond XJ Studios 💎 100% creator-owned! #Base #VannDiamondXJ #NFT`
+                              )}&url=${encodeURIComponent(item.openSeaUrl || item.shareUrl)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 text-slate-200 hover:bg-slate-700"
+                            >
+                              Post X
+                            </a>
+                            <a
+                              href={`https://warpcast.com/~/compose?text=${encodeURIComponent(
+                                `Created "${item.title}" on ${item.chain} via VannÐiamond XJ Studios 💎`
+                              )}&embeds[]=${encodeURIComponent(item.openSeaUrl || item.shareUrl)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 text-slate-200 hover:bg-slate-700"
+                            >
+                              Warpcast
+                            </a>
                             <button
                               type="button"
                               onClick={() => onDeleteListing(item.id)}

@@ -14,8 +14,11 @@ export interface NftListingRecord {
   priceEth: string;
   royaltyPct: number;
   hasMotion: boolean;
+  loopEnabled?: boolean;
+  durationSec?: number;
   hasAudio: boolean;
   harmonicHz: number;
+  creatorAddress?: string;
   preset: PresetId;
   specimenId: RelicSpecimenId;
   previewDataUrl: string;
@@ -76,11 +79,14 @@ export function buildOpenSeaMetadataJson(record: NftListingRecord): string {
   const preset = PRESETS[record.preset];
   const specimen =
     RELIC_SPECIMENS.find((s) => s.id === record.specimenId) ?? RELIC_SPECIMENS[2];
+  const cappedDuration = Math.min(7, Math.max(1, record.durationSec ?? 5));
 
   const payload = {
     name: record.title,
     description: record.description,
     external_url: record.shareUrl,
+    creator_ownership: '100% User-Owned · Zero Platform Commission',
+    creator_address: record.creatorAddress || 'Creator Owned (No Wallet Required)',
     image: `ipfs://REPLACE_WITH_UPLOADED_PNG_CID/${record.id}.png`,
     ...(record.hasMotion || record.hasAudio
       ? {
@@ -92,13 +98,20 @@ export function buildOpenSeaMetadataJson(record: NftListingRecord): string {
     seller_fee_basis_points: Math.round(record.royaltyPct * 100),
     attributes: [
       { trait_type: 'Studio', value: 'VannÐiamond XJ Studios' },
-      { trait_type: 'Issuer', value: 'Vann Family Ventures LLC' },
+      { trait_type: 'Platform', value: 'Vann Family Ventures LLC' },
+      { trait_type: 'Ownership', value: '100% Creator Owned' },
       { trait_type: 'Collection', value: record.collectionName },
       { trait_type: 'Relic Specimen', value: `${specimen.indexLabel} · ${specimen.name}` },
       { trait_type: 'Lighting Story', value: preset.storyName },
       { trait_type: 'Carat Weight', value: specimen.caratWeight },
       { trait_type: 'RWA+ Standard', value: specimen.tokenStandard },
       { trait_type: 'Motion Enabled', value: record.hasMotion ? 'Yes' : 'No' },
+      ...(record.hasMotion
+        ? [
+            { trait_type: 'Motion Clip Length', value: `${cappedDuration}s (7s Max)` },
+            { trait_type: 'Seamless Loop', value: record.loopEnabled === false ? 'Off' : 'On' },
+          ]
+        : []),
       { trait_type: 'Audio Enabled', value: record.hasAudio ? 'Yes' : 'No' },
       ...(record.hasAudio
         ? [{ trait_type: 'Acoustic Root', value: `${record.harmonicHz} Hz` }]

@@ -67,10 +67,10 @@ export function LegalModal({ topic, onSelectTopic, onClose }: LegalModalProps) {
                 Terms of Use — Effective 2026
               </p>
               <p>
-                VannÐiamond XJ Studios and its spatial 3D visualization tools, procedural asset designs, audio synthesis routines, and interface assets are proprietary works owned and operated by <strong>Vann Family Ventures LLC</strong>. All rights reserved.
+                <strong>100% Creator Ownership & Zero-Commission Guarantee:</strong> Every artwork, PNG capture, 7-second HD FX meme/GIF loop, motion &amp; audio NFT export, OpenSea metadata file, and uploaded file you create or stage inside VannÐiamond XJ Studios is <strong>100% owned by you</strong>. Connecting a Base or WalletConnect wallet is strictly optional and is never required to create, export, share on socials, or list your creations for sale. Vann Family Ventures LLC takes zero sales commission on your NFT listings or social drops.
               </p>
               <p>
-                You are granted a limited, non-exclusive license to inspect 3D models, export PNG studio captures for personal or editorial sharing with attribution, and share look configuration URLs. Reverse engineering, unauthorized commercial redistribution, or automated scraping of studio assets is prohibited without prior written consent from Vann Family Ventures LLC.
+                VannÐiamond XJ Studios&apos; underlying software code, interface architecture, and platform trademarks are owned and operated by <strong>Vann Family Ventures LLC</strong>. All rights reserved.
               </p>
               <p>
                 This software is provided on an &ldquo;as-is&rdquo; and &ldquo;as-available&rdquo; basis without warranties of any kind, whether express or implied, including merchantability, fitness for a particular purpose, or uninterrupted WebGL hardware compatibility.

@@ -2,15 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, X } from 'lucide-react';
 import { CaptureShareModal } from './components/CaptureShareModal';
 import { ControlDock } from './components/ControlDock';
+import { FxClipModal } from './components/FxClipModal';
 import { LegalModal, LegalTopic } from './components/LegalModal';
 import { MilestonesModal } from './components/MilestonesModal';
 import { NftStudioModal } from './components/NftStudioModal';
 import { OnboardingOverlay } from './components/OnboardingOverlay';
+import { PricingModal, StudioPlanId } from './components/PricingModal';
 import { RatingPromptModal } from './components/RatingPromptModal';
 import { RelicViewport, RelicViewportHandle } from './components/RelicViewport';
 import { ScreensaverOverlay } from './components/ScreensaverOverlay';
 import { SpatialBlockDrawer } from './components/SpatialBlockDrawer';
 import { TelemetryScorecardModal } from './components/TelemetryScorecardModal';
+import { WalletConnectModal } from './components/WalletConnectModal';
 import {
   FALLBACK_RENDER_URL,
   PRESETS,
@@ -24,6 +27,11 @@ import {
   NftListingRecord,
   saveNftListing,
 } from './lib/nftStudio';
+import {
+  ConnectedWalletState,
+  formatShortAddress,
+  loadSavedWallet,
+} from './lib/walletConnect';
 import {
   buildShareableLookUrl,
   loadLookFromStorage,
@@ -104,6 +112,9 @@ export default function App() {
   const [scorecardOpen, setScorecardOpen] = useState(false);
   const [milestonesOpen, setMilestonesOpen] = useState(false);
   const [nftStudioOpen, setNftStudioOpen] = useState(false);
+  const [fxStudioOpen, setFxStudioOpen] = useState(false);
+  const [pricingOpen, setPricingOpen] = useState(false);
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [legalTopic, setLegalTopic] = useState<LegalTopic | null>(null);
   const [captureArtifact, setCaptureArtifact] = useState<CaptureArtifact | null>(null);
@@ -111,6 +122,18 @@ export default function App() {
   const [pendingRatingCheck, setPendingRatingCheck] = useState(false);
   const [shutterFlashKey, setShutterFlashKey] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Fair Creator Plan & Optional Base/WalletConnect State (not required to create or list)
+  const [activePlan, setActivePlan] = useState<StudioPlanId>(() => {
+    try {
+      const saved = localStorage.getItem('vxj_studio_plan_v1');
+      if (saved === 'free' || saved === 'pro' || saved === 'sovereign') return saved;
+    } catch {
+      // ignore
+    }
+    return 'free';
+  });
+  const [wallet, setWallet] = useState<ConnectedWalletState | null>(() => loadSavedWallet());
 
   // Creative Personal Screensaver state
   const [screensaverActive, setScreensaverActive] = useState(false);
@@ -267,7 +290,11 @@ export default function App() {
   const handleSelectPreset = useCallback(
     (id: PresetId) => {
       const preset = PRESETS[id];
-      if (preset.unlockRequirement && telemetry.actions.captures < preset.unlockRequirement) {
+      if (
+        preset.unlockRequirement &&
+        telemetry.actions.captures < preset.unlockRequirement &&
+        activePlan !== 'sovereign'
+      ) {
         showToast(`Capture ${preset.unlockRequirement} shots to unlock ${preset.storyName}`);
         return;
       }
@@ -294,7 +321,7 @@ export default function App() {
         return updated;
       });
     },
-    [telemetry.actions.captures, showToast, updateRetention]
+    [activePlan, telemetry.actions.captures, showToast, updateRetention]
   );
 
   const handleSelectBlock = useCallback(
@@ -318,14 +345,18 @@ export default function App() {
     (id: RelicSpecimenId) => {
       const spec = RELIC_SPECIMENS.find((s) => s.id === id);
       if (!spec) return;
-      if (!spec.unlockedByDefault && telemetry.actions.captures < spec.capturesToUnlock) {
+      if (
+        !spec.unlockedByDefault &&
+        telemetry.actions.captures < spec.capturesToUnlock &&
+        activePlan !== 'sovereign'
+      ) {
         showToast(`Capture ${spec.capturesToUnlock} shots to unlock ${spec.name}`);
         return;
       }
       setSettings((prev) => ({ ...prev, specimenId: id }));
       showToast(`${spec.indexLabel} · ${spec.name}`);
     },
-    [telemetry.actions.captures, showToast]
+    [activePlan, telemetry.actions.captures, showToast]
   );
 
   const handleTriggerCamera = useCallback(
@@ -356,6 +387,9 @@ export default function App() {
     setScorecardOpen(false);
     setMilestonesOpen(false);
     setNftStudioOpen(false);
+    setFxStudioOpen(false);
+    setPricingOpen(false);
+    setWalletModalOpen(false);
     setShortcutsOpen(false);
     setLegalTopic(null);
     setScreensaverActive(true);
@@ -544,6 +578,9 @@ export default function App() {
         setScorecardOpen(false);
         setMilestonesOpen(false);
         setNftStudioOpen(false);
+        setFxStudioOpen(false);
+        setPricingOpen(false);
+        setWalletModalOpen(false);
         setShortcutsOpen(false);
         setLegalTopic(null);
         if (captureArtifact) handleCloseCaptureModal();
@@ -682,7 +719,7 @@ export default function App() {
         soundEnabled={settings.soundEnabled}
         ambientCycle={screensaverAmbientCycle}
         activePreset={settings.preset}
-        sovereignUnlocked={telemetry.actions.captures >= 5}
+        sovereignUnlocked={telemetry.actions.captures >= 5 || activePlan === 'sovereign'}
         specimenName={activeSpecimen.name}
         onToggleMotion={() => setScreensaverMotion((m) => !m)}
         onToggleSound={() =>
@@ -696,7 +733,7 @@ export default function App() {
       {/* Standard Studio Chrome (completely hidden in Creative Screensaver Mode) */}
       {!screensaverActive && (
         <>
-          {/* Top Bar (Strict 3-Zone Contract: 1-line Brand — 4 Concise Nav Links — 1 Primary Action) */}
+          {/* Top Bar (Strict 3-Zone Contract: 1-line Brand — 5 Concise Nav Links — 1 Primary Action) */}
           <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-8 px-4 sm:px-6 h-14 bg-[#090c13]/92 border-b border-slate-800/80">
             {/* Zone 1: Single text element Brand wordmark */}
             <a
@@ -710,11 +747,18 @@ export default function App() {
               VannÐiamond XJ Studios
             </a>
 
-            {/* Zone 2: 4 concise single-line navigation links */}
+            {/* Zone 2: 5 concise single-line navigation links */}
             <nav
               className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-300"
               aria-label="Viewer workspace navigation"
             >
+              <button
+                type="button"
+                onClick={() => setFxStudioOpen(true)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                HD FX GIF
+              </button>
               <button
                 type="button"
                 onClick={() => setNftStudioOpen(true)}
@@ -731,17 +775,17 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setPricingOpen(true)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Plans
+              </button>
+              <button
+                type="button"
                 onClick={() => setMilestonesOpen(true)}
                 className="hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
                 Milestones
-              </button>
-              <button
-                type="button"
-                onClick={() => setScorecardOpen(true)}
-                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                Scorecard
               </button>
             </nav>
 
@@ -749,10 +793,17 @@ export default function App() {
             <div className="flex items-center gap-3 shrink-0">
               <button
                 type="button"
+                onClick={() => setFxStudioOpen(true)}
+                className="md:hidden text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+              >
+                HD FX
+              </button>
+              <button
+                type="button"
                 onClick={() => setNftStudioOpen(true)}
                 className="md:hidden text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
               >
-                NFT Studio
+                NFT
               </button>
               <button
                 type="button"
@@ -816,6 +867,8 @@ export default function App() {
             qualityTier={qualityTier}
             autoDegraded={autoDegraded}
             captureCount={telemetry.actions.captures}
+            activePlan={activePlan}
+            walletLabel={wallet ? formatShortAddress(wallet.address) : null}
             hasSavedLook={hasSavedLook}
             tourActive={tourState.active}
             tourProgress={tourState.progress}
@@ -834,6 +887,10 @@ export default function App() {
             onSelectSpecimen={handleSelectSpecimen}
             onOpenLegal={(topic) => setLegalTopic(topic)}
             onOpenNftStudio={() => setNftStudioOpen(true)}
+            onOpenFxStudio={() => setFxStudioOpen(true)}
+            onOpenPricing={() => setPricingOpen(true)}
+            onOpenWalletConnect={() => setWalletModalOpen(true)}
+            onOpenScorecard={() => setScorecardOpen(true)}
             onEnterScreensaver={handleEnterScreensaver}
             onOpenShortcuts={() => setShortcutsOpen(true)}
           />
@@ -889,12 +946,69 @@ export default function App() {
         </div>
       )}
 
+      {/* Trending 7s Max HD FX Meme & Emoji GIF Studio Modal */}
+      <FxClipModal
+        open={fxStudioOpen}
+        settings={settings}
+        activePlan={activePlan}
+        audioEngine={audioEngine}
+        shareUrl={currentShareUrl}
+        getCanvas={() => viewportRef.current?.getCanvasElement() ?? null}
+        onClose={() => setFxStudioOpen(false)}
+        onSelectPreset={handleSelectPreset}
+        onStartMotionOrbit={() => viewportRef.current?.triggerCamera('tour')}
+        onEnableSound={() => {
+          if (!settings.soundEnabled) {
+            handleUpdateSettings({ soundEnabled: true }, 'soundField');
+          }
+        }}
+        onOpenNftStudio={() => setNftStudioOpen(true)}
+      />
+
+      {/* Fair Creator Monetization Plans Modal */}
+      <PricingModal
+        open={pricingOpen}
+        activePlan={activePlan}
+        onSelectPlan={(plan) => {
+          setActivePlan(plan);
+          try {
+            localStorage.setItem('vxj_studio_plan_v1', plan);
+          } catch {
+            // ignore
+          }
+          const label =
+            plan === 'free'
+              ? 'Creator Free ($0)'
+              : plan === 'pro'
+                ? 'Studio Pro (Watermark-Free)'
+                : 'Vault Sovereign (Lifetime Unlocks)';
+          showToast(`Active studio tier: ${label}`);
+        }}
+        onClose={() => setPricingOpen(false)}
+      />
+
+      {/* Optional Base / WalletConnect (.org) Modal */}
+      <WalletConnectModal
+        open={walletModalOpen}
+        wallet={wallet}
+        onWalletChange={(next) => {
+          setWallet(next);
+          showToast(
+            next
+              ? `Connected ${formatShortAddress(next.address)} (${next.chainName})`
+              : 'Wallet disconnected · Creating & listing stay unlocked'
+          );
+        }}
+        onClose={() => setWalletModalOpen(false)}
+      />
+
       {/* NFT Motion, Audio & OpenSea Listing Studio Modal */}
       <NftStudioModal
         open={nftStudioOpen}
         settings={settings}
         audioEngine={audioEngine}
         listings={nftListings}
+        wallet={wallet}
         shareUrl={currentShareUrl}
         getCanvas={() => viewportRef.current?.getCanvasElement() ?? null}
         captureSnapshot={() => viewportRef.current?.capturePng() ?? null}
@@ -928,6 +1042,8 @@ export default function App() {
           if (res.ok) setHasCustomGlb(true);
           return res;
         }}
+        onOpenWalletConnect={() => setWalletModalOpen(true)}
+        onOpenFxStudio={() => setFxStudioOpen(true)}
       />
 
       {/* Collector Milestones, Daily Challenge & Personal Lookbook Modal */}

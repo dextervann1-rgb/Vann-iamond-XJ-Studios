@@ -358,7 +358,7 @@ export const RelicViewport = forwardRef<RelicViewportHandle, RelicViewportProps>
         renderer = new THREE.WebGLRenderer({
           antialias: !isSoftwareGl,
           powerPreference: 'high-performance',
-          preserveDrawingBuffer: false,
+          preserveDrawingBuffer: true,
         });
       } catch {
         setWebglUnavailable(true);
