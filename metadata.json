@@ -1,0 +1,6 @@
+{
+  "name": "RichDiamond 3D Viewer",
+  "description": "XR spatial block-based RWA+ 3D Audio Relic viewer with adaptive performance tiers, optical bloom post-processing, cinematic cameras, shareable looks, and generative sound-fields.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

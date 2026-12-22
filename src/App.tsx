@@ -1,0 +1,976 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Camera, X } from 'lucide-react';
+import { CaptureShareModal } from './components/CaptureShareModal';
+import { ControlDock } from './components/ControlDock';
+import { LegalModal, LegalTopic } from './components/LegalModal';
+import { MilestonesModal } from './components/MilestonesModal';
+import { OnboardingOverlay } from './components/OnboardingOverlay';
+import { RatingPromptModal } from './components/RatingPromptModal';
+import { RelicViewport, RelicViewportHandle } from './components/RelicViewport';
+import { SpatialBlockDrawer } from './components/SpatialBlockDrawer';
+import { TelemetryScorecardModal } from './components/TelemetryScorecardModal';
+import {
+  FALLBACK_RENDER_URL,
+  PRESETS,
+  PRESET_ORDER,
+  RELIC_SPECIMENS,
+} from './data/presets';
+import { RelicAudioEngine } from './lib/audioEngine';
+import {
+  buildShareableLookUrl,
+  loadLookFromStorage,
+  parseInitialStateFromUrl,
+  saveLookToStorage,
+} from './lib/persistence';
+import {
+  computeMilestones,
+  deleteLookbookEntry,
+  getDailyChallenge,
+  getLocalDateKey,
+  loadLookbook,
+  loadRetentionState,
+  RetentionState,
+  SavedLookEntry,
+  saveLookbookEntry,
+  saveRetentionState,
+} from './lib/retention';
+import {
+  appendTelemetryError,
+  canShowRatingPrompt,
+  dismissOnboardingForever,
+  isOnboardingDismissed,
+  loadPrivateFeedback,
+  loadRatingsScorecard,
+  loadTelemetry,
+  markRatingPromptShown,
+  savePrivateFeedback,
+  saveRatingsScorecard,
+  saveTelemetry,
+} from './lib/telemetry';
+import {
+  CameraAction,
+  CaptureArtifact,
+  DockTab,
+  PresetId,
+  PrivateFeedbackEntry,
+  QualityTier,
+  RatingsScorecard,
+  RelicSpecimenId,
+  SpatialBlockId,
+  TelemetryData,
+  ViewerSettings,
+} from './types/viewer';
+
+export default function App() {
+  const initialUrlState = useMemo(() => parseInitialStateFromUrl(), []);
+  const [settings, setSettings] = useState<ViewerSettings>(initialUrlState.settings);
+  const [qualityTier, setQualityTier] = useState<QualityTier>('high');
+  const [manualTierOverride, setManualTierOverride] = useState(false);
+  const [autoDegraded, setAutoDegraded] = useState(false);
+  const [activeTab, setActiveTab] = useState<DockTab>('presets');
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+
+  // Staged loading state (Phase 1: zero black screen)
+  const [loadStage, setLoadStage] = useState({
+    percent: 18,
+    label: 'Preparing Relic…',
+    done: false,
+  });
+
+  // Telemetry, Scorecard, Feedback, Retention & Lookbook (Phase 0 & 5)
+  const [telemetry, setTelemetry] = useState<TelemetryData>(() => loadTelemetry());
+  const [fpsHistory, setFpsHistory] = useState<number[]>([]);
+  const [scorecard, setScorecard] = useState<RatingsScorecard>(() => loadRatingsScorecard());
+  const [privateFeedback, setPrivateFeedback] = useState<PrivateFeedbackEntry[]>(() =>
+    loadPrivateFeedback()
+  );
+  const [retention, setRetention] = useState<RetentionState>(() => loadRetentionState());
+  const [lookbook, setLookbook] = useState<SavedLookEntry[]>(() => loadLookbook());
+
+  // Saved look state (Phase 4)
+  const [hasSavedLook, setHasSavedLook] = useState(() => loadLookFromStorage() !== null);
+
+  // Interactive overlays & modals
+  const [selectedBlock, setSelectedBlock] = useState<SpatialBlockId | null>(null);
+  const [scorecardOpen, setScorecardOpen] = useState(false);
+  const [milestonesOpen, setMilestonesOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [legalTopic, setLegalTopic] = useState<LegalTopic | null>(null);
+  const [captureArtifact, setCaptureArtifact] = useState<CaptureArtifact | null>(null);
+  const [ratingPromptOpen, setRatingPromptOpen] = useState(false);
+  const [pendingRatingCheck, setPendingRatingCheck] = useState(false);
+  const [shutterFlashKey, setShutterFlashKey] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Tour & Custom GLB / Fallback preview states
+  const [tourState, setTourState] = useState({ active: false, progress: 0 });
+  const [hasCustomGlb, setHasCustomGlb] = useState(false);
+  const [forceFallbackPreview, setForceFallbackPreview] = useState(false);
+
+  // Phase 2 Guided First-Run Onboarding (10-second overlay)
+  const [showOnboarding, setShowOnboarding] = useState(() => !isOnboardingDismissed());
+  const [onboardingSteps, setOnboardingSteps] = useState({
+    orbited: false,
+    preset: false,
+    captured: false,
+  });
+
+  const viewportRef = useRef<RelicViewportHandle | null>(null);
+  const audioEngine = useMemo(() => new RelicAudioEngine(), []);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
+  }, []);
+
+  const updateRetention = useCallback((updater: (prev: RetentionState) => RetentionState) => {
+    setRetention((prev) => {
+      const next = updater(prev);
+      saveRetentionState(next);
+      return next;
+    });
+  }, []);
+
+  // Compute live milestones & daily studio challenge
+  const milestones = useMemo(
+    () => computeMilestones(retention, telemetry.actions.captures),
+    [retention, telemetry.actions.captures]
+  );
+  const dailyChallenge = useMemo(
+    () => getDailyChallenge(retention, telemetry.actions.captures),
+    [retention, telemetry.actions.captures]
+  );
+
+  // Automatically announce newly unlocked milestones & persist daily challenge check-ins
+  useEffect(() => {
+    const newlyUnlocked = milestones.filter(
+      (m) => m.unlocked && !retention.announcedMilestones.includes(m.id)
+    );
+    const today = getLocalDateKey();
+    const newlyCompletedDaily =
+      dailyChallenge.completed && !retention.completedChallengeDates.includes(today);
+
+    if (newlyUnlocked.length === 0 && !newlyCompletedDaily) return;
+
+    updateRetention((prev) => ({
+      ...prev,
+      announcedMilestones: [
+        ...prev.announcedMilestones,
+        ...newlyUnlocked.map((m) => m.id),
+      ],
+      completedChallengeDates: newlyCompletedDaily
+        ? [...prev.completedChallengeDates, today]
+        : prev.completedChallengeDates,
+    }));
+
+    if (newlyUnlocked.length > 0) {
+      const top = newlyUnlocked[newlyUnlocked.length - 1];
+      showToast(`Milestone Unlocked · ${top.title} (${top.rewardLabel})`);
+    } else if (newlyCompletedDaily) {
+      showToast(`Daily Studio Challenge Complete · +${dailyChallenge.xp} XP`);
+    }
+  }, [
+    milestones,
+    dailyChallenge,
+    retention.announcedMilestones,
+    retention.completedChallengeDates,
+    updateRetention,
+    showToast,
+  ]);
+
+  // Show share link toast if opened via a Share My Look URL
+  useEffect(() => {
+    if (initialUrlState.fromShareLink) {
+      const presetName = PRESETS[initialUrlState.settings.preset].storyName;
+      showToast(`Loaded shared look · ${presetName}`);
+    }
+  }, [initialUrlState, showToast]);
+
+  // Clean up audio engine on unmount
+  useEffect(() => {
+    return () => {
+      audioEngine.dispose();
+    };
+  }, [audioEngine]);
+
+  // Sync audio preset timbre when preset changes while sound is active
+  useEffect(() => {
+    audioEngine.setPreset(settings.preset);
+  }, [audioEngine, settings.preset]);
+
+  // Phase 5: 2nd+ visit subtle rating eligibility after 60s of active engagement (never on first load)
+  useEffect(() => {
+    if (telemetry.visitCount < 2) return;
+    const timer = window.setTimeout(() => {
+      if (canShowRatingPrompt(telemetry.actions.captures, telemetry.visitCount)) {
+        markRatingPromptShown();
+        setRatingPromptOpen(true);
+      }
+    }, 60000);
+    return () => window.clearTimeout(timer);
+  }, [telemetry.visitCount, telemetry.actions.captures]);
+
+  const handleUpdateSettings = useCallback(
+    (
+      patch: Partial<ViewerSettings>,
+      toggleKey?: keyof TelemetryData['toggleUsage']
+    ) => {
+      setSettings((prev) => {
+        const next = { ...prev, ...patch };
+        if (typeof patch.soundEnabled === 'boolean' && patch.soundEnabled !== prev.soundEnabled) {
+          audioEngine.setEnabled(patch.soundEnabled, next.preset);
+          if (patch.soundEnabled) {
+            updateRetention((r) => (r.hasUsedSoundField ? r : { ...r, hasUsedSoundField: true }));
+          }
+          showToast(
+            patch.soundEnabled
+              ? `Sound-Field active · ${PRESETS[next.preset].storyName}`
+              : 'Sound-Field muted'
+          );
+        }
+        return next;
+      });
+      if (toggleKey) {
+        setTelemetry((prev) => {
+          const updated: TelemetryData = {
+            ...prev,
+            toggleUsage: {
+              ...prev.toggleUsage,
+              [toggleKey]: prev.toggleUsage[toggleKey] + 1,
+            },
+          };
+          saveTelemetry(updated);
+          return updated;
+        });
+      }
+    },
+    [audioEngine, showToast, updateRetention]
+  );
+
+  const handleSelectPreset = useCallback(
+    (id: PresetId) => {
+      const preset = PRESETS[id];
+      if (preset.unlockRequirement && telemetry.actions.captures < preset.unlockRequirement) {
+        showToast(`Capture ${preset.unlockRequirement} shots to unlock ${preset.storyName}`);
+        return;
+      }
+      setSettings((prev) => ({
+        ...prev,
+        preset: id,
+        exposure: preset.defaultExposure,
+      }));
+      setOnboardingSteps((s) => ({ ...s, preset: true }));
+      updateRetention((r) =>
+        r.uniquePresetsTried.includes(id)
+          ? r
+          : { ...r, uniquePresetsTried: [...r.uniquePresetsTried, id] }
+      );
+      setTelemetry((prev) => {
+        const updated: TelemetryData = {
+          ...prev,
+          presetUsage: {
+            ...prev.presetUsage,
+            [id]: (prev.presetUsage[id] ?? 0) + 1,
+          },
+        };
+        saveTelemetry(updated);
+        return updated;
+      });
+    },
+    [telemetry.actions.captures, showToast, updateRetention]
+  );
+
+  const handleSelectBlock = useCallback(
+    (id: SpatialBlockId | null) => {
+      setSelectedBlock((prev) => {
+        const next = prev === id ? null : id;
+        if (next) {
+          updateRetention((r) =>
+            r.uniqueBlocksInspected.includes(next)
+              ? r
+              : { ...r, uniqueBlocksInspected: [...r.uniqueBlocksInspected, next] }
+          );
+        }
+        return next;
+      });
+    },
+    [updateRetention]
+  );
+
+  const handleSelectSpecimen = useCallback(
+    (id: RelicSpecimenId) => {
+      const spec = RELIC_SPECIMENS.find((s) => s.id === id);
+      if (!spec) return;
+      if (!spec.unlockedByDefault && telemetry.actions.captures < spec.capturesToUnlock) {
+        showToast(`Capture ${spec.capturesToUnlock} shots to unlock ${spec.name}`);
+        return;
+      }
+      setSettings((prev) => ({ ...prev, specimenId: id }));
+      showToast(`${spec.indexLabel} · ${spec.name}`);
+    },
+    [telemetry.actions.captures, showToast]
+  );
+
+  const handleTriggerCamera = useCallback(
+    (action: CameraAction) => {
+      viewportRef.current?.triggerCamera(action);
+      if (action === 'reset') {
+        setTelemetry((prev) => {
+          const updated = {
+            ...prev,
+            actions: { ...prev.actions, resets: prev.actions.resets + 1 },
+          };
+          saveTelemetry(updated);
+          return updated;
+        });
+        showToast('View reset');
+      } else if (action === 'hero') {
+        showToast('Framed Hero Angle');
+      } else if (action === 'tour') {
+        updateRetention((r) => (r.hasCompletedTour ? r : { ...r, hasCompletedTour: true }));
+        showToast('Starting 15s Orbit Showcase');
+      }
+    },
+    [showToast, updateRetention]
+  );
+
+  const handleCapture = useCallback(() => {
+    const dataUrl = viewportRef.current?.capturePng();
+    if (!dataUrl) {
+      showToast('Switch to Live 3D to capture a studio PNG');
+      return;
+    }
+
+    // Phase 3 micro-interaction: camera shutter flash + optional click
+    setShutterFlashKey((k) => k + 1);
+    audioEngine.playShutterClick();
+
+    const pose = viewportRef.current?.getCameraPose() ?? {
+      position: [2.22, 2.74, 4.92],
+      target: [0, 2.18, 0],
+    };
+    const shareUrl = buildShareableLookUrl(settings, pose);
+    const nextCaptureNum = telemetry.actions.captures + 1;
+    const justUnlockedSovereign = nextCaptureNum === 5;
+
+    setTelemetry((prev) => {
+      const updated = {
+        ...prev,
+        actions: { ...prev.actions, captures: prev.actions.captures + 1 },
+      };
+      saveTelemetry(updated);
+      return updated;
+    });
+
+    setOnboardingSteps((s) => ({ ...s, captured: true }));
+
+    if (nextCaptureNum >= 3 && canShowRatingPrompt(nextCaptureNum, telemetry.visitCount)) {
+      setPendingRatingCheck(true);
+    }
+
+    setCaptureArtifact({
+      dataUrl,
+      preset: settings.preset,
+      specimenId: settings.specimenId,
+      shareUrl,
+      timestamp: new Date().toISOString(),
+      captureNumber: nextCaptureNum,
+      justUnlockedSovereign,
+    });
+  }, [audioEngine, settings, showToast, telemetry.actions.captures, telemetry.visitCount]);
+
+  const handleCloseCaptureModal = useCallback(() => {
+    setCaptureArtifact(null);
+    if (pendingRatingCheck) {
+      setPendingRatingCheck(false);
+      if (canShowRatingPrompt(telemetry.actions.captures, telemetry.visitCount)) {
+        markRatingPromptShown();
+        setRatingPromptOpen(true);
+      }
+    }
+  }, [pendingRatingCheck, telemetry.actions.captures, telemetry.visitCount]);
+
+  const handleSaveLook = useCallback(() => {
+    const pose = viewportRef.current?.getCameraPose();
+    if (!pose) return;
+    saveLookToStorage(settings, pose);
+    setHasSavedLook(true);
+    const nextBook = saveLookbookEntry(
+      `${PRESETS[settings.preset].storyName} · Relic #${settings.specimenId}`,
+      settings,
+      pose
+    );
+    setLookbook(nextBook);
+    updateRetention((r) => (r.hasSharedLook ? r : { ...r, hasSharedLook: true }));
+    setTelemetry((prev) => {
+      const updated = {
+        ...prev,
+        actions: { ...prev.actions, saves: prev.actions.saves + 1 },
+      };
+      saveTelemetry(updated);
+      return updated;
+    });
+    showToast('Look & camera angle saved to Lookbook');
+  }, [settings, showToast, updateRetention]);
+
+  const handleRestoreLook = useCallback(() => {
+    const saved = loadLookFromStorage();
+    if (!saved) return;
+    setSettings((prev) => ({
+      ...saved.settings,
+      soundEnabled: prev.soundEnabled,
+    }));
+    viewportRef.current?.setCameraPose(saved.camera);
+    setTelemetry((prev) => {
+      const updated = {
+        ...prev,
+        actions: { ...prev.actions, restores: prev.actions.restores + 1 },
+      };
+      saveTelemetry(updated);
+      return updated;
+    });
+    showToast('Restored saved look & camera');
+  }, [showToast]);
+
+  const handleShareLook = useCallback(async () => {
+    const pose = viewportRef.current?.getCameraPose() ?? {
+      position: [2.22, 2.74, 4.92],
+      target: [0, 2.18, 0],
+    };
+    const url = buildShareableLookUrl(settings, pose);
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('Shareable Look URL copied');
+    } catch {
+      showToast('Share URL ready in address bar');
+      window.history.replaceState({}, '', url);
+    }
+    updateRetention((r) => (r.hasSharedLook ? r : { ...r, hasSharedLook: true }));
+    setTelemetry((prev) => {
+      const updated = {
+        ...prev,
+        actions: { ...prev.actions, shares: prev.actions.shares + 1 },
+      };
+      saveTelemetry(updated);
+      return updated;
+    });
+  }, [settings, showToast, updateRetention]);
+
+  const handleSetQualityTier = useCallback(
+    (tier: QualityTier) => {
+      setQualityTier(tier);
+      setManualTierOverride(true);
+      setAutoDegraded(false);
+      showToast(`Quality tier set to ${tier.charAt(0).toUpperCase() + tier.slice(1)}`);
+    },
+    [showToast]
+  );
+
+  // Auto-dismiss onboarding shortly after completing all 3 steps
+  useEffect(() => {
+    if (
+      showOnboarding &&
+      onboardingSteps.orbited &&
+      onboardingSteps.preset &&
+      onboardingSteps.captured
+    ) {
+      const id = window.setTimeout(() => {
+        dismissOnboardingForever();
+        setShowOnboarding(false);
+      }, 2200);
+      return () => window.clearTimeout(id);
+    }
+  }, [showOnboarding, onboardingSteps]);
+
+  // Phase 2 Full Keyboard Navigation & Shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        handleUpdateSettings({ soundEnabled: !settings.soundEnabled }, 'soundField');
+        return;
+      }
+
+      if (inInput) return;
+
+      if (e.key === 'Escape') {
+        setSelectedBlock(null);
+        setScorecardOpen(false);
+        setMilestonesOpen(false);
+        setShortcutsOpen(false);
+        setLegalTopic(null);
+        if (captureArtifact) handleCloseCaptureModal();
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (key === 'r') {
+        handleTriggerCamera('reset');
+      } else if (key === 'f') {
+        handleTriggerCamera('focus');
+      } else if (key === 'g') {
+        handleUpdateSettings({ showGrid: !settings.showGrid }, 'grid');
+      } else if (key === 'h') {
+        setDockCollapsed((c) => !c);
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        handleUpdateSettings({ autoRotate: !settings.autoRotate }, 'autoRotate');
+      } else if (key >= '1' && key <= '6') {
+        const idx = Number(key) - 1;
+        const presetId = PRESET_ORDER[idx];
+        if (presetId) handleSelectPreset(presetId);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    captureArtifact,
+    handleCloseCaptureModal,
+    handleSelectPreset,
+    handleTriggerCamera,
+    handleUpdateSettings,
+    settings.autoRotate,
+    settings.showGrid,
+    settings.soundEnabled,
+  ]);
+
+  const activeSpecimen =
+    RELIC_SPECIMENS.find((s) => s.id === settings.specimenId) ?? RELIC_SPECIMENS[2];
+  const activePreset = PRESETS[settings.preset];
+  const unlockedMilestonesCount = milestones.filter((m) => m.unlocked).length;
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-[#090b10] select-none">
+      {/* Full-Viewport 3D WebGL Canvas */}
+      <RelicViewport
+        ref={viewportRef}
+        settings={settings}
+        qualityTier={qualityTier}
+        manualTierOverride={manualTierOverride}
+        selectedBlock={selectedBlock}
+        initialCameraPose={initialUrlState.cameraPose}
+        forceFallbackPreview={forceFallbackPreview}
+        audioEngine={audioEngine}
+        onSelectBlock={handleSelectBlock}
+        onUserOrbit={() => setOnboardingSteps((s) => (s.orbited ? s : { ...s, orbited: true }))}
+        onStageProgress={(stage) => setLoadStage(stage)}
+        onFirstFrame={(loadTimeMs, gpuInfo) => {
+          if (!manualTierOverride) {
+            setQualityTier(gpuInfo.recommendedTier);
+          }
+          setTelemetry((prev) => {
+            const updated: TelemetryData = {
+              ...prev,
+              loadTimeMs,
+              gpuRenderer: gpuInfo.renderer,
+              isSoftwareGl: gpuInfo.isSoftwareGl,
+            };
+            saveTelemetry(updated);
+            return updated;
+          });
+        }}
+        onFpsSample={(avg, low1) => {
+          setFpsHistory((prev) => [...prev.slice(-23), avg]);
+          setTelemetry((prev) => {
+            const updated = { ...prev, fpsAverage: avg, fpsOnePercentLow: low1 };
+            saveTelemetry(updated);
+            return updated;
+          });
+        }}
+        onAutoDegrade={(nextTier) => {
+          setQualityTier(nextTier);
+          setAutoDegraded(true);
+          setTelemetry((prev) =>
+            appendTelemetryError(
+              prev,
+              'LOW_FPS_DEGRADE',
+              `FPS stayed below 45 for 3s. Auto-switched quality tier to ${nextTier}.`
+            )
+          );
+          showToast(`Performance Mode active (${nextTier}) — click badge to override`);
+        }}
+        onTourProgress={(active, progress) => setTourState({ active, progress })}
+        onErrorEvent={(code, message) => {
+          setTelemetry((prev) => appendTelemetryError(prev, code, message));
+        }}
+        onGlbTelemetry={(result) => {
+          setTelemetry((prev) => {
+            const updated: TelemetryData = {
+              ...prev,
+              glbAttempts: prev.glbAttempts + (result === 'attempt' ? 1 : 0),
+              glbSuccesses: prev.glbSuccesses + (result === 'success' ? 1 : 0),
+              glbFallbacks: prev.glbFallbacks + (result === 'fallback' ? 1 : 0),
+            };
+            saveTelemetry(updated);
+            return updated;
+          });
+        }}
+        onExitFallbackPreview={() => setForceFallbackPreview(false)}
+      />
+
+      {/* Top Bar (Strict 3-Zone Contract: 1-line Brand — 4 Concise Nav Links — 1 Primary Action) */}
+      <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-8 px-4 sm:px-6 h-14 bg-[#090c13]/92 border-b border-slate-800/80">
+        {/* Zone 1: Single text element Brand wordmark */}
+        <a
+          href="#top"
+          onClick={(e) => {
+            e.preventDefault();
+            handleTriggerCamera('hero');
+          }}
+          className="text-sm sm:text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+        >
+          VannÐiamond XJ Studios
+        </a>
+
+        {/* Zone 2: 4 concise single-line navigation links */}
+        <nav
+          className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-300"
+          aria-label="Viewer workspace navigation"
+        >
+          <button
+            type="button"
+            onClick={() => handleSelectBlock('blueprint')}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Vault Blueprint
+          </button>
+          <button
+            type="button"
+            onClick={() => setMilestonesOpen(true)}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Milestones
+          </button>
+          <button
+            type="button"
+            onClick={() => setScorecardOpen(true)}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Scorecard
+          </button>
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Shortcuts
+          </button>
+        </nav>
+
+        {/* Zone 3: 1 Primary Action */}
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMilestonesOpen(true)}
+            className="md:hidden text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+          >
+            Milestones
+          </button>
+          <button
+            type="button"
+            onClick={handleCapture}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>Capture</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Quiet Unboxed Top-Left Specimen & Retention Metadata Line (Zero-Pill Discipline) */}
+      {!dockCollapsed && (
+        <div className="fixed top-16 left-4 sm:left-6 z-10 pointer-events-none flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
+          <span className="font-mono tabular-nums text-slate-200">{activeSpecimen.indexLabel}</span>
+          <span aria-hidden="true">·</span>
+          <span className="text-slate-200 font-medium">{activeSpecimen.name}</span>
+          <span aria-hidden="true">·</span>
+          <span>{activePreset.storyName}</span>
+          <span className="hidden sm:inline" aria-hidden="true">·</span>
+          <span className="hidden sm:inline font-mono tabular-nums">
+            {retention.currentStreak}d streak · {unlockedMilestonesCount}/{milestones.length} milestones
+          </span>
+        </div>
+      )}
+
+      {/* Phase 2: 10-Second Guided First-Run Onboarding Overlay */}
+      <OnboardingOverlay
+        visible={showOnboarding && loadStage.done && !selectedBlock}
+        hasOrbited={onboardingSteps.orbited}
+        hasTriedPreset={onboardingSteps.preset}
+        hasCaptured={onboardingSteps.captured}
+        onQuickPreset={handleSelectPreset}
+        onQuickCapture={handleCapture}
+        onDismiss={() => {
+          dismissOnboardingForever();
+          setShowOnboarding(false);
+        }}
+      />
+
+      {/* Interactive XR Spatial Block Inspector Drawer */}
+      <SpatialBlockDrawer
+        blockId={selectedBlock}
+        settings={settings}
+        audioEngine={audioEngine}
+        onClose={() => setSelectedBlock(null)}
+        onToggleSound={() =>
+          handleUpdateSettings({ soundEnabled: !settings.soundEnabled }, 'soundField')
+        }
+        onCustodyVerified={() => {
+          updateRetention((r) => (r.hasVerifiedCustody ? r : { ...r, hasVerifiedCustody: true }));
+        }}
+      />
+
+      {/* Unified Collapsible Bottom Control Dock + Mobile One-Thumb Bar + Legal Footer */}
+      <ControlDock
+        settings={settings}
+        activeTab={activeTab}
+        collapsed={dockCollapsed}
+        qualityTier={qualityTier}
+        autoDegraded={autoDegraded}
+        captureCount={telemetry.actions.captures}
+        hasSavedLook={hasSavedLook}
+        tourActive={tourState.active}
+        tourProgress={tourState.progress}
+        selectedBlock={selectedBlock}
+        onSetTab={setActiveTab}
+        onToggleCollapsed={() => setDockCollapsed((c) => !c)}
+        onSelectPreset={handleSelectPreset}
+        onUpdateSettings={handleUpdateSettings}
+        onTriggerCamera={handleTriggerCamera}
+        onCapture={handleCapture}
+        onSaveLook={handleSaveLook}
+        onRestoreLook={handleRestoreLook}
+        onShareLook={handleShareLook}
+        onSetQualityTier={handleSetQualityTier}
+        onSelectBlock={handleSelectBlock}
+        onSelectSpecimen={handleSelectSpecimen}
+        onOpenLegal={(topic) => setLegalTopic(topic)}
+      />
+
+      {/* Phase 1 Staged Loading Overlay ("Preparing Relic…" — zero black-screen load) */}
+      {!loadStage.done && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#090b10] transition-opacity duration-300"
+          role="status"
+          aria-live="polite"
+        >
+          <img
+            src={FALLBACK_RENDER_URL}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 w-full h-full object-cover opacity-25"
+          />
+          <div className="relative z-10 w-[min(88vw,380px)] rounded-2xl bg-[#0c1018]/95 border border-slate-800 p-6 text-center shadow-2xl">
+            <div className="text-sm font-semibold text-white">VannÐiamond XJ Studios</div>
+            <div className="mt-1 text-xs text-slate-400">{loadStage.label}</div>
+            <div className="mt-4 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-cyan-400 transition-all duration-200"
+                style={{ width: `${loadStage.percent}%` }}
+              />
+            </div>
+            <div className="mt-2 font-mono text-[11px] tabular-nums text-slate-400">
+              {loadStage.percent}% · Staged PBR & Studio Reflections
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Phase 3 Micro-Interaction: Camera Shutter Flash */}
+      {shutterFlashKey > 0 && (
+        <div
+          key={shutterFlashKey}
+          className="fixed inset-0 z-50 bg-white pointer-events-none animate-shutter-flash"
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Transient Subtle Toast Feedback */}
+      {toast && (
+        <div
+          className="fixed top-20 right-4 sm:right-6 z-40 rounded-lg bg-[#0d121c]/95 border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-100 shadow-xl"
+          role="status"
+          aria-live="polite"
+        >
+          {toast}
+        </div>
+      )}
+
+      {/* Collector Milestones, Daily Challenge & Personal Lookbook Modal */}
+      <MilestonesModal
+        open={milestonesOpen}
+        retention={retention}
+        milestones={milestones}
+        dailyChallenge={dailyChallenge}
+        lookbook={lookbook}
+        onClose={() => setMilestonesOpen(false)}
+        onSaveLookToLookbook={(name) => {
+          const pose = viewportRef.current?.getCameraPose();
+          if (!pose) return;
+          saveLookToStorage(settings, pose);
+          setHasSavedLook(true);
+          const nextBook = saveLookbookEntry(name, settings, pose);
+          setLookbook(nextBook);
+          updateRetention((r) => (r.hasSharedLook ? r : { ...r, hasSharedLook: true }));
+          showToast('Saved look to your Studio Lookbook');
+        }}
+        onApplyLookbookEntry={(entry) => {
+          setSettings((prev) => ({
+            ...entry.settings,
+            soundEnabled: prev.soundEnabled,
+          }));
+          viewportRef.current?.setCameraPose(entry.camera);
+          showToast(`Restored "${entry.name}"`);
+        }}
+        onShareLookbookEntry={async (entry) => {
+          const url = buildShareableLookUrl(entry.settings, entry.camera);
+          try {
+            await navigator.clipboard.writeText(url);
+            showToast(`Copied share URL for "${entry.name}"`);
+          } catch {
+            showToast('Share URL ready');
+          }
+          updateRetention((r) => (r.hasSharedLook ? r : { ...r, hasSharedLook: true }));
+        }}
+        onDeleteLookbookEntry={(id) => {
+          setLookbook(deleteLookbookEntry(id));
+          showToast('Removed look from Lookbook');
+        }}
+      />
+
+      {/* Phase 3 & 5 Capture Preview + Share Loop Modal */}
+      <CaptureShareModal
+        artifact={captureArtifact}
+        onClose={handleCloseCaptureModal}
+        onShareTracked={() => {
+          updateRetention((r) => (r.hasSharedLook ? r : { ...r, hasSharedLook: true }));
+          setTelemetry((prev) => {
+            const updated = {
+              ...prev,
+              actions: { ...prev.actions, shares: prev.actions.shares + 1 },
+            };
+            saveTelemetry(updated);
+            return updated;
+          });
+        }}
+        onSelectSovereign={() => handleSelectPreset('sovereign')}
+      />
+
+      {/* Phase 0 & 4 Ratings Scorecard + Anonymous Telemetry Modal */}
+      <TelemetryScorecardModal
+        open={scorecardOpen}
+        telemetry={telemetry}
+        fpsHistory={fpsHistory}
+        scorecard={scorecard}
+        qualityTier={qualityTier}
+        manualTierOverride={manualTierOverride}
+        privateFeedback={privateFeedback}
+        hasCustomGlb={hasCustomGlb}
+        onClose={() => setScorecardOpen(false)}
+        onUpdateScorecard={(next) => {
+          setScorecard(next);
+          saveRatingsScorecard(next);
+        }}
+        onSetQualityTier={handleSetQualityTier}
+        onUploadGlb={async (file) => {
+          const res = (await viewportRef.current?.loadCustomGlb(file)) ?? {
+            ok: false,
+            message: 'Viewport unavailable',
+          };
+          if (res.ok) setHasCustomGlb(true);
+          return res;
+        }}
+        onClearCustomGlb={() => {
+          viewportRef.current?.clearCustomGlb();
+          setHasCustomGlb(false);
+        }}
+        onTriggerFallbackPreview={() => setForceFallbackPreview(true)}
+        onOpenRatingPrompt={() => {
+          setScorecardOpen(false);
+          setRatingPromptOpen(true);
+        }}
+      />
+
+      {/* Phase 5 Smart 30-Day Gated Rating Prompt */}
+      <RatingPromptModal
+        open={ratingPromptOpen}
+        onClose={() => setRatingPromptOpen(false)}
+        onSubmitPrivateFeedback={(dimension, note) => {
+          const updated = savePrivateFeedback(dimension, note);
+          setPrivateFeedback(updated);
+          showToast('Private feedback saved');
+        }}
+        onPositiveReviewCompleted={(stars) => {
+          const nextScore: RatingsScorecard = {
+            ...scorecard,
+            delight: Math.max(scorecard.delight, stars),
+            updatedAt: new Date().toISOString(),
+          };
+          setScorecard(nextScore);
+          saveRatingsScorecard(nextScore);
+          showToast(`Thanks for your ${stars}-star rating`);
+        }}
+      />
+
+      {/* Vann Family Ventures LLC Legal Modal */}
+      <LegalModal
+        topic={legalTopic}
+        onSelectTopic={(t) => setLegalTopic(t)}
+        onClose={() => setLegalTopic(null)}
+      />
+
+      {/* Phase 2 Keyboard Shortcuts Reference Modal */}
+      {shortcutsOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Keyboard shortcuts"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[#0c1018] border border-slate-700/90 p-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-white">Keyboard Shortcuts</h2>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                aria-label="Close shortcuts"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="mt-4 divide-y divide-slate-800/80 text-xs">
+              {[
+                ['Cmd / Ctrl + K', 'Toggle Generative Sound-Field'],
+                ['R', 'Reset Camera View'],
+                ['F', 'Focus Hero Relic'],
+                ['G', 'Toggle Spatial Reference Grid'],
+                ['Space', 'Pause / Resume Auto-Rotate'],
+                ['H', 'Hide / Show Controls (Zen Mode)'],
+                ['1 – 6', 'Switch Lighting Story Presets'],
+                ['Esc', 'Close Active Drawer or Modal'],
+              ].map(([keys, desc]) => (
+                <div key={keys} className="flex items-center justify-between py-2.5">
+                  <span className="text-slate-300">{desc}</span>
+                  <kbd className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[11px] text-slate-200">
+                    {keys}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
