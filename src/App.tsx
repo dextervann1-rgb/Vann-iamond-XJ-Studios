@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { Camera, X } from 'lucide-react';
+import { AiHubTab, AiStudioHubModal } from './components/AiStudioHubModal';
+import { VannDiamondLogo } from './components/BrandLogos';
 import { CaptureShareModal } from './components/CaptureShareModal';
 import { ControlDock } from './components/ControlDock';
 import { FxClipModal } from './components/FxClipModal';
 import { LegalModal, LegalTopic } from './components/LegalModal';
+import { MarketplaceModal } from './components/MarketplaceModal';
 import { MilestonesModal } from './components/MilestonesModal';
 import { NftStudioModal } from './components/NftStudioModal';
 import { OnboardingOverlay } from './components/OnboardingOverlay';
@@ -13,7 +17,18 @@ import { RelicViewport, RelicViewportHandle } from './components/RelicViewport';
 import { ScreensaverOverlay } from './components/ScreensaverOverlay';
 import { SpatialBlockDrawer } from './components/SpatialBlockDrawer';
 import { TelemetryScorecardModal } from './components/TelemetryScorecardModal';
+import {
+  PublishedTrilogyDraft,
+  TrilogySequencerModal,
+} from './components/TrilogySequencerModal';
+import { VaultMapModal } from './components/VaultMapModal';
 import { WalletConnectModal } from './components/WalletConnectModal';
+import {
+  authFetch,
+  signInWithGoogle,
+  signOutGoogle,
+  subscribeAuthState,
+} from './lib/firebase';
 import {
   FALLBACK_RENDER_URL,
   PRESETS,
@@ -113,8 +128,17 @@ export default function App() {
   const [milestonesOpen, setMilestonesOpen] = useState(false);
   const [nftStudioOpen, setNftStudioOpen] = useState(false);
   const [fxStudioOpen, setFxStudioOpen] = useState(false);
+  const [trilogyOpen, setTrilogyOpen] = useState(false);
+  const [marketplaceOpen, setMarketplaceOpen] = useState(false);
+  const [marketplaceTab, setMarketplaceTab] = useState<'showcase' | 'publish' | 'bids'>('showcase');
+  const [pendingTrilogyDraft, setPendingTrilogyDraft] = useState<PublishedTrilogyDraft | null>(null);
   const [pricingOpen, setPricingOpen] = useState(false);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [aiStudioOpen, setAiStudioOpen] = useState(false);
+  const [aiStudioTab, setAiStudioTab] = useState<AiHubTab>('chat');
+  const [vaultMapOpen, setVaultMapOpen] = useState(false);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [legalTopic, setLegalTopic] = useState<LegalTopic | null>(null);
   const [captureArtifact, setCaptureArtifact] = useState<CaptureArtifact | null>(null);
@@ -232,6 +256,18 @@ export default function App() {
       audioEngine.dispose();
     };
   }, [audioEngine]);
+
+  // Subscribe to Firebase Google Sign-In state
+  useEffect(() => {
+    return subscribeAuthState((u) => setFirebaseUser(u));
+  }, []);
+
+  // Listen for Google Maps Platform quota-exceeded events
+  useEffect(() => {
+    const onQuota = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
 
   // Sync audio preset timbre when preset changes while sound is active
   useEffect(() => {
@@ -388,8 +424,12 @@ export default function App() {
     setMilestonesOpen(false);
     setNftStudioOpen(false);
     setFxStudioOpen(false);
+    setTrilogyOpen(false);
+    setMarketplaceOpen(false);
     setPricingOpen(false);
     setWalletModalOpen(false);
+    setAiStudioOpen(false);
+    setVaultMapOpen(false);
     setShortcutsOpen(false);
     setLegalTopic(null);
     setScreensaverActive(true);
@@ -479,7 +519,19 @@ export default function App() {
       return updated;
     });
     showToast('Look & camera angle saved to Lookbook');
-  }, [settings, showToast, updateRetention]);
+    if (firebaseUser) {
+      void authFetch('/api/vault-items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'look',
+          title: `${PRESETS[settings.preset].storyName} · Relic #${settings.specimenId}`,
+          summary: `Exposure ${settings.exposure.toFixed(2)} EV`,
+          payload: { settings, pose },
+        }),
+      }).catch(() => {});
+    }
+  }, [firebaseUser, settings, showToast, updateRetention]);
 
   const handleRestoreLook = useCallback(() => {
     const saved = loadLookFromStorage();
@@ -579,8 +631,12 @@ export default function App() {
         setMilestonesOpen(false);
         setNftStudioOpen(false);
         setFxStudioOpen(false);
+        setTrilogyOpen(false);
+        setMarketplaceOpen(false);
         setPricingOpen(false);
         setWalletModalOpen(false);
+        setAiStudioOpen(false);
+        setVaultMapOpen(false);
         setShortcutsOpen(false);
         setLegalTopic(null);
         if (captureArtifact) handleCloseCaptureModal();
@@ -735,16 +791,17 @@ export default function App() {
         <>
           {/* Top Bar (Strict 3-Zone Contract: 1-line Brand — 5 Concise Nav Links — 1 Primary Action) */}
           <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-8 px-4 sm:px-6 h-14 bg-[#090c13]/92 border-b border-slate-800/80">
-            {/* Zone 1: Single text element Brand wordmark */}
+            {/* Zone 1: Single brand wordmark element */}
             <a
               href="#top"
               onClick={(e) => {
                 e.preventDefault();
                 handleTriggerCamera('hero');
               }}
-              className="text-sm sm:text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 text-sm sm:text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
             >
-              VannÐiamond XJ Studios
+              <VannDiamondLogo size={18} className="text-cyan-400 shrink-0" />
+              <span>VannÐiamond XJ Studios</span>
             </a>
 
             {/* Zone 2: 5 concise single-line navigation links */}
@@ -754,10 +811,20 @@ export default function App() {
             >
               <button
                 type="button"
-                onClick={() => setFxStudioOpen(true)}
+                onClick={() => {
+                  setMarketplaceTab('showcase');
+                  setMarketplaceOpen(true);
+                }}
                 className="hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
-                HD FX GIF
+                Marketplace
+              </button>
+              <button
+                type="button"
+                onClick={() => setTrilogyOpen(true)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                3×7s Trilogy
               </button>
               <button
                 type="button"
@@ -768,24 +835,20 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={handleEnterScreensaver}
+                onClick={() => setFxStudioOpen(true)}
                 className="hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
-                Screensaver
+                HD FX GIF
               </button>
               <button
                 type="button"
-                onClick={() => setPricingOpen(true)}
+                onClick={() => {
+                  setAiStudioTab('chat');
+                  setAiStudioOpen(true);
+                }}
                 className="hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
-                Plans
-              </button>
-              <button
-                type="button"
-                onClick={() => setMilestonesOpen(true)}
-                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                Milestones
+                AI Studio
               </button>
             </nav>
 
@@ -793,17 +856,20 @@ export default function App() {
             <div className="flex items-center gap-3 shrink-0">
               <button
                 type="button"
-                onClick={() => setFxStudioOpen(true)}
+                onClick={() => {
+                  setMarketplaceTab('showcase');
+                  setMarketplaceOpen(true);
+                }}
                 className="md:hidden text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
               >
-                HD FX
+                Market
               </button>
               <button
                 type="button"
-                onClick={() => setNftStudioOpen(true)}
+                onClick={() => setTrilogyOpen(true)}
                 className="md:hidden text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
               >
-                NFT
+                3×7s
               </button>
               <button
                 type="button"
@@ -815,6 +881,31 @@ export default function App() {
               </button>
             </div>
           </header>
+
+          {/* Google Maps Platform Demo-Key Quota Exceeded Banner */}
+          {mapsQuotaExceeded && (
+            <div className="fixed top-14 inset-x-0 z-30 flex items-center justify-between gap-3 px-4 py-2 bg-amber-950/95 border-b border-amber-500/50 text-xs text-amber-100">
+              <span>
+                Google Maps daily demo quota reached. Switch to your own Google Cloud Maps key to continue uninterrupted.{' '}
+                <a
+                  href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline font-semibold text-amber-300"
+                >
+                  Learn how to upgrade
+                </a>
+              </span>
+              <button
+                type="button"
+                onClick={() => setMapsQuotaExceeded(false)}
+                className="p-1 rounded hover:bg-amber-900"
+                aria-label="Dismiss quota banner"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Quiet Unboxed Top-Left Specimen & Retention Metadata Line (Zero-Pill Discipline) */}
           {!dockCollapsed && (
@@ -888,11 +979,27 @@ export default function App() {
             onOpenLegal={(topic) => setLegalTopic(topic)}
             onOpenNftStudio={() => setNftStudioOpen(true)}
             onOpenFxStudio={() => setFxStudioOpen(true)}
+            onOpenTrilogy={() => setTrilogyOpen(true)}
+            onOpenMarketplace={() => {
+              setMarketplaceTab('showcase');
+              setMarketplaceOpen(true);
+            }}
+            onOpenMaps={() => setVaultMapOpen(true)}
             onOpenPricing={() => setPricingOpen(true)}
             onOpenWalletConnect={() => setWalletModalOpen(true)}
             onOpenScorecard={() => setScorecardOpen(true)}
             onEnterScreensaver={handleEnterScreensaver}
             onOpenShortcuts={() => setShortcutsOpen(true)}
+            onOpenMilestones={() => setMilestonesOpen(true)}
+            onOpenAiTab={(tab) => {
+              setAiStudioTab(tab);
+              setAiStudioOpen(true);
+            }}
+            cloudUserLabel={
+              firebaseUser?.displayName?.split(' ')[0] ??
+              firebaseUser?.email?.split('@')[0] ??
+              null
+            }
           />
         </>
       )}
@@ -1029,6 +1136,25 @@ export default function App() {
           setNftListings(saveNftListing(record));
           updateRetention((r) => (r.hasSharedLook ? r : { ...r, hasSharedLook: true }));
           showToast(`Saved "${record.title}" to My Listings`);
+          if (firebaseUser) {
+            void authFetch('/api/vault-items', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                kind: 'nft_listing',
+                title: record.title,
+                summary: `${record.chain} · ${record.priceEth} ETH`,
+                externalUrl: record.openSeaUrl,
+                payload: {
+                  chain: record.chain,
+                  priceEth: record.priceEth,
+                  royaltyPct: record.royaltyPct,
+                  hasMotion: record.hasMotion,
+                  hasAudio: record.hasAudio,
+                },
+              }),
+            }).catch(() => {});
+          }
         }}
         onDeleteListing={(id) => {
           setNftListings(deleteNftListing(id));
@@ -1044,6 +1170,11 @@ export default function App() {
         }}
         onOpenWalletConnect={() => setWalletModalOpen(true)}
         onOpenFxStudio={() => setFxStudioOpen(true)}
+        onOpenTrilogy={() => setTrilogyOpen(true)}
+        onOpenMarketplace={() => {
+          setMarketplaceTab('publish');
+          setMarketplaceOpen(true);
+        }}
       />
 
       {/* Collector Milestones, Daily Challenge & Personal Lookbook Modal */}
@@ -1168,6 +1299,97 @@ export default function App() {
         topic={legalTopic}
         onSelectTopic={(t) => setLegalTopic(t)}
         onClose={() => setLegalTopic(null)}
+      />
+
+      {/* AI Studio Hub (Gemini AI Suite, ElevenLabs, Pinata IPFS, Genie 4, Cloud SQL Vault) */}
+      <AiStudioHubModal
+        open={aiStudioOpen}
+        initialTab={aiStudioTab}
+        firebaseUser={firebaseUser}
+        nftListings={nftListings}
+        captureRelicPng={() => viewportRef.current?.capturePng() ?? null}
+        onSignInGoogle={async () => {
+          try {
+            const u = await signInWithGoogle();
+            showToast(`Signed in as ${u.displayName || u.email}`);
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Google Sign-In cancelled');
+          }
+        }}
+        onSignOutGoogle={async () => {
+          await signOutGoogle();
+          showToast('Signed out of Cloud Vault');
+        }}
+        onClose={() => setAiStudioOpen(false)}
+        onToast={showToast}
+      />
+
+      {/* Google Maps Platform Global Vault & Gallery Explorer */}
+      <VaultMapModal
+        open={vaultMapOpen}
+        onClose={() => setVaultMapOpen(false)}
+      />
+
+      {/* Phase 2: 3 × 7s NFT Trilogy Sequencer (21s Master Reel) */}
+      <TrilogySequencerModal
+        open={trilogyOpen}
+        audioEngine={audioEngine}
+        sovereignUnlocked={telemetry.actions.captures >= 5 || activePlan === 'sovereign'}
+        getCanvas={() => viewportRef.current?.getCanvasElement() ?? null}
+        captureSnapshot={() => viewportRef.current?.capturePng() ?? null}
+        onApplyStageStep={(step) => {
+          setSettings((prev) => ({
+            ...prev,
+            preset: step.preset,
+            exposure: PRESETS[step.preset].defaultExposure,
+            specimenId: step.specimenId,
+            soundEnabled: step.enableAudio ? true : prev.soundEnabled,
+          }));
+          if (step.enableAudio) {
+            audioEngine.setEnabled(true, step.preset);
+          }
+          viewportRef.current?.triggerCamera(step.cameraAction);
+        }}
+        onPublishToMarketplace={(draft) => {
+          setPendingTrilogyDraft(draft);
+          setTrilogyOpen(false);
+          setMarketplaceTab('publish');
+          setMarketplaceOpen(true);
+        }}
+        onClose={() => setTrilogyOpen(false)}
+        onToast={showToast}
+      />
+
+      {/* In-App Collection Marketplace, Base RWA+ Mint Intake & Live Floor */}
+      <MarketplaceModal
+        open={marketplaceOpen}
+        initialTab={marketplaceTab}
+        pendingTrilogyDraft={pendingTrilogyDraft}
+        settings={settings}
+        wallet={wallet}
+        localNftListings={nftListings}
+        captureSnapshot={() => viewportRef.current?.capturePng() ?? null}
+        onClearPendingDraft={() => setPendingTrilogyDraft(null)}
+        onOpenWalletConnect={() => setWalletModalOpen(true)}
+        onOpenTrilogy={() => {
+          setMarketplaceOpen(false);
+          setTrilogyOpen(true);
+        }}
+        onOpenNftStudio={() => {
+          setMarketplaceOpen(false);
+          setNftStudioOpen(true);
+        }}
+        onOpenAiTab={(tab) => {
+          setMarketplaceOpen(false);
+          setAiStudioTab(tab);
+          setAiStudioOpen(true);
+        }}
+        onOpenMaps={() => {
+          setMarketplaceOpen(false);
+          setVaultMapOpen(true);
+        }}
+        onClose={() => setMarketplaceOpen(false)}
+        onToast={showToast}
       />
 
       {/* Phase 2 Keyboard Shortcuts Reference Modal */}

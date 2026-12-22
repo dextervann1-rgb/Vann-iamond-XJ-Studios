@@ -15,9 +15,15 @@ import {
   Video,
   Volume2,
   VolumeX,
-  Wallet,
   X,
 } from 'lucide-react';
+import {
+  BaseLogo,
+  OpenSeaLogo,
+  PinataLogo,
+  VannDiamondLogo,
+  WalletConnectLogo,
+} from './BrandLogos';
 import { PRESETS, RELIC_SPECIMENS } from '../data/presets';
 import { RelicAudioEngine, synthesizePresetWavBlob } from '../lib/audioEngine';
 import {
@@ -49,6 +55,8 @@ interface NftStudioModalProps {
   onUploadGlbToStage: (file: File) => Promise<{ ok: boolean; message: string }>;
   onOpenWalletConnect: () => void;
   onOpenFxStudio: () => void;
+  onOpenTrilogy: () => void;
+  onOpenMarketplace: () => void;
 }
 
 type StudioTab = 'mint' | 'upload' | 'listings';
@@ -70,6 +78,8 @@ export function NftStudioModal({
   onUploadGlbToStage,
   onOpenWalletConnect,
   onOpenFxStudio,
+  onOpenTrilogy,
+  onOpenMarketplace,
 }: NftStudioModalProps) {
   const [tab, setTab] = useState<StudioTab>('mint');
   const specimen =
@@ -108,6 +118,9 @@ export function NftStudioModal({
   const [uploadedIsVideo, setUploadedIsVideo] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [savedFeedback, setSavedFeedback] = useState(false);
+  const [pinningIpfs, setPinningIpfs] = useState(false);
+  const [ipfsResult, setIpfsResult] = useState<{ ipfsUri: string; gatewayUrl: string } | null>(null);
+  const [ipfsError, setIpfsError] = useState<string | null>(null);
 
   // Keep default title synced when modal opens on a new preset/specimen
   useEffect(() => {
@@ -288,6 +301,31 @@ export function NftStudioModal({
     window.setTimeout(() => setSavedFeedback(false), 2400);
   };
 
+  const handlePinMetadataToPinata = async (mediaKind: '3d-capture' | 'uploaded-media') => {
+    setPinningIpfs(true);
+    setIpfsError(null);
+    setIpfsResult(null);
+    try {
+      const record = buildCurrentRecord(mediaKind);
+      const metadata = JSON.parse(buildOpenSeaMetadataJson(record)) as Record<string, unknown>;
+      const res = await fetch('/api/pinata/pin-json', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: `${record.title}-metadata.json`,
+          metadata,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Pinata pinning failed.');
+      setIpfsResult({ ipfsUri: data.ipfsUri, gatewayUrl: data.gatewayUrl });
+    } catch (err) {
+      setIpfsError(err instanceof Error ? err.message : 'Unable to pin to Pinata IPFS.');
+    } finally {
+      setPinningIpfs(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-3 sm:p-5"
@@ -313,6 +351,7 @@ export function NftStudioModal({
               rel="noopener noreferrer"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 border border-slate-700 text-cyan-300 hover:border-cyan-400 transition-colors whitespace-nowrap"
             >
+              <OpenSeaLogo size={14} />
               <span>OpenSea</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
@@ -356,17 +395,29 @@ export function NftStudioModal({
             ))}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenTrilogy();
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 border border-cyan-500/40 text-cyan-200 hover:border-cyan-400 transition-colors whitespace-nowrap"
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span>3×7s Trilogy</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
                 onClose();
                 onOpenFxStudio();
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 border border-slate-700 text-cyan-200 hover:border-cyan-400 transition-colors whitespace-nowrap"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 border border-slate-700 text-slate-200 hover:border-cyan-400 transition-colors whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>7s HD FX GIF</span>
+              <span>7s HD FX</span>
             </button>
 
             <button
@@ -378,9 +429,10 @@ export function NftStudioModal({
                   : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-slate-500'
               }`}
             >
-              <Wallet className="w-3.5 h-3.5" />
+              <BaseLogo size={14} />
+              <WalletConnectLogo size={14} />
               <span>
-                {wallet ? formatShortAddress(wallet.address) : 'Base / WalletConnect (Optional)'}
+                {wallet ? formatShortAddress(wallet.address) : 'Base / WalletConnect'}
               </span>
             </button>
           </div>
@@ -786,21 +838,69 @@ export function NftStudioModal({
                       <FileJson className="w-3.5 h-3.5" />
                       <span>OpenSea JSON</span>
                     </button>
+
+                    <button
+                      type="button"
+                      disabled={pinningIpfs}
+                      onClick={() =>
+                        void handlePinMetadataToPinata(
+                          tab === 'upload' ? 'uploaded-media' : '3d-capture'
+                        )
+                      }
+                      className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium bg-slate-900 border border-cyan-500/40 text-cyan-200 hover:border-cyan-400 transition-colors whitespace-nowrap disabled:opacity-60"
+                    >
+                      <PinataLogo size={14} />
+                      <span>{pinningIpfs ? 'Pinning…' : 'Pin to Pinata IPFS'}</span>
+                    </button>
                   </div>
 
-                  <a
-                    href={
-                      openSeaUrl.trim().startsWith('http')
-                        ? openSeaUrl.trim()
-                        : OPENSEA_STUDIO_CREATE_URL
-                    }
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition-colors"
-                  >
-                    <span>Open on OpenSea Studio to Mint & List</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
+                  {ipfsError && (
+                    <p className="text-xs text-amber-300">{ipfsError}</p>
+                  )}
+
+                  {ipfsResult && (
+                    <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/40 px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-emerald-200 truncate">{ipfsResult.ipfsUri}</span>
+                      <a
+                        href={ipfsResult.gatewayUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-cyan-300 hover:underline whitespace-nowrap"
+                      >
+                        Pinata Gateway →
+                      </a>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <a
+                      href={
+                        openSeaUrl.trim().startsWith('http')
+                          ? openSeaUrl.trim()
+                          : OPENSEA_STUDIO_CREATE_URL
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-slate-900 border border-slate-700 text-white hover:border-cyan-400 transition-colors"
+                    >
+                      <OpenSeaLogo size={15} />
+                      <span>OpenSea Studio</span>
+                      <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleSaveToListings(tab === 'upload' ? 'uploaded-media' : '3d-capture');
+                        onClose();
+                        onOpenMarketplace();
+                      }}
+                      className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition-colors"
+                    >
+                      <VannDiamondLogo size={15} />
+                      <span>Host on VXJ Marketplace</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -909,15 +1009,29 @@ export function NftStudioModal({
                             </button>
                           </div>
 
-                          <a
-                            href={item.openSeaUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition-colors whitespace-nowrap"
-                          >
-                            <span>OpenSea</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onOpenMarketplace();
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-800 text-cyan-300 hover:bg-slate-700 transition-colors whitespace-nowrap"
+                            >
+                              <VannDiamondLogo size={12} />
+                              <span>Floor</span>
+                            </button>
+                            <a
+                              href={item.openSeaUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition-colors whitespace-nowrap"
+                            >
+                              <OpenSeaLogo size={12} />
+                              <span>OpenSea</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
                         </div>
                       </div>
                     </div>

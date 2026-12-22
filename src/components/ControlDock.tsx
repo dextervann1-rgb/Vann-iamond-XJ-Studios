@@ -25,6 +25,7 @@ import {
   MonitorPlay,
 } from 'lucide-react';
 import { PRESETS, PRESET_ORDER, RELIC_SPECIMENS, SPATIAL_BLOCKS } from '../data/presets';
+import { EcosystemLogoBar } from './BrandLogos';
 import { StudioPlanId } from './PricingModal';
 import {
   CameraAction,
@@ -70,11 +71,17 @@ interface ControlDockProps {
   onOpenLegal: (topic: 'privacy' | 'terms' | 'rwa') => void;
   onOpenNftStudio: () => void;
   onOpenFxStudio: () => void;
+  onOpenTrilogy: () => void;
+  onOpenMarketplace: () => void;
+  onOpenMaps: () => void;
   onOpenPricing: () => void;
   onOpenWalletConnect: () => void;
   onOpenScorecard: () => void;
   onEnterScreensaver: () => void;
   onOpenShortcuts: () => void;
+  onOpenMilestones: () => void;
+  onOpenAiTab: (tab: 'chat' | 'elevenlabs' | 'pinata' | 'vault') => void;
+  cloudUserLabel?: string | null;
 }
 
 export function ControlDock({
@@ -105,11 +112,17 @@ export function ControlDock({
   onOpenLegal,
   onOpenNftStudio,
   onOpenFxStudio,
+  onOpenTrilogy,
+  onOpenMarketplace,
+  onOpenMaps,
   onOpenPricing,
   onOpenWalletConnect,
   onOpenScorecard,
   onEnterScreensaver,
   onOpenShortcuts,
+  onOpenMilestones,
+  onOpenAiTab,
+  cloudUserLabel,
 }: ControlDockProps) {
   const sovereignUnlocked = captureCount >= 5 || activePlan === 'sovereign';
 
@@ -659,6 +672,21 @@ export function ControlDock({
             </div>
           )}
         </div>
+
+        {/* Connected Ecosystem Logos & Working Links Strip (collapses cleanly in Zen Mode) */}
+        <div className="px-3.5 py-2 border-t border-slate-800/80 bg-slate-950/60 rounded-b-2xl">
+          <EcosystemLogoBar
+            compact
+            onOpenMarketplace={onOpenMarketplace}
+            onOpenWallet={onOpenWalletConnect}
+            onOpenNftStudio={onOpenNftStudio}
+            onOpenPinata={() => onOpenAiTab('pinata')}
+            onOpenElevenLabs={() => onOpenAiTab('elevenlabs')}
+            onOpenGemini={() => onOpenAiTab('chat')}
+            onOpenMaps={onOpenMaps}
+            onOpenVault={() => onOpenAiTab('vault')}
+          />
+        </div>
       </div>
 
       {/* Mobile One-Thumb Sticky Bar (< md, >= 44px touch targets, <= 15% viewport height) */}
@@ -757,6 +785,30 @@ export function ControlDock({
         <span aria-hidden="true">·</span>
         <button
           type="button"
+          onClick={onOpenTrilogy}
+          className="hover:text-cyan-300 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
+        >
+          3×7s Trilogy
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={onOpenMarketplace}
+          className="hover:text-cyan-300 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
+        >
+          Marketplace
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={onOpenMaps}
+          className="hover:text-slate-200 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
+        >
+          Vault Map
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
           onClick={onOpenWalletConnect}
           className={`underline-offset-2 hover:underline transition-colors whitespace-nowrap ${
             walletLabel ? 'text-emerald-300 hover:text-emerald-200' : 'hover:text-slate-200'
@@ -771,6 +823,40 @@ export function ControlDock({
           className="hover:text-slate-200 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
         >
           Plans
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={() => onOpenAiTab('elevenlabs')}
+          className="hover:text-cyan-300 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
+        >
+          ElevenLabs VB
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={() => onOpenAiTab('pinata')}
+          className="hover:text-cyan-300 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
+        >
+          Pinata IPFS
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={() => onOpenAiTab('vault')}
+          className={`underline-offset-2 hover:underline transition-colors whitespace-nowrap ${
+            cloudUserLabel ? 'text-cyan-300 hover:text-cyan-200' : 'hover:text-slate-200'
+          }`}
+        >
+          {cloudUserLabel ? `Vault · ${cloudUserLabel}` : 'Cloud Vault'}
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={onOpenMilestones}
+          className="hover:text-slate-200 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
+        >
+          Milestones
         </button>
         <span aria-hidden="true">·</span>
         <button
