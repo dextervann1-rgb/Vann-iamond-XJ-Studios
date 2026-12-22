@@ -20,6 +20,8 @@ import {
   Box,
   History,
   Accessibility,
+  Film,
+  MonitorPlay,
 } from 'lucide-react';
 import { PRESETS, PRESET_ORDER, RELIC_SPECIMENS, SPATIAL_BLOCKS } from '../data/presets';
 import {
@@ -62,6 +64,9 @@ interface ControlDockProps {
   onSelectBlock: (id: SpatialBlockId) => void;
   onSelectSpecimen: (id: RelicSpecimenId) => void;
   onOpenLegal: (topic: 'privacy' | 'terms' | 'rwa') => void;
+  onOpenNftStudio: () => void;
+  onEnterScreensaver: () => void;
+  onOpenShortcuts: () => void;
 }
 
 export function ControlDock({
@@ -88,6 +93,9 @@ export function ControlDock({
   onSelectBlock,
   onSelectSpecimen,
   onOpenLegal,
+  onOpenNftStudio,
+  onEnterScreensaver,
+  onOpenShortcuts,
 }: ControlDockProps) {
   const sovereignUnlocked = captureCount >= 5;
 
@@ -189,6 +197,16 @@ export function ControlDock({
               )}
               <span>Sound-Field</span>
               <span className="font-mono text-[10px] text-slate-400">⌘K</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenNftStudio}
+              aria-label="Open NFT Motion, Audio and OpenSea Studio"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-slate-900 border border-slate-800 text-slate-200 hover:text-white hover:border-slate-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Film className="w-3.5 h-3.5 text-cyan-300" />
+              <span>NFT Studio</span>
             </button>
 
             <button
@@ -503,6 +521,15 @@ export function ControlDock({
                   <span>{settings.autoRotate ? 'Pause Spin' : 'Auto-Rotate'}</span>
                   <span className="font-mono text-[10px] text-slate-400">Space</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={onEnterScreensaver}
+                  className="flex items-center gap-1.5 px-3 py-2 min-h-[42px] rounded-lg text-xs font-medium bg-slate-900 border border-slate-800 text-cyan-200 hover:border-cyan-400/60 transition-colors whitespace-nowrap"
+                >
+                  <MonitorPlay className="w-3.5 h-3.5" />
+                  <span>Screensaver</span>
+                  <span className="font-mono text-[10px] text-slate-400">S</span>
+                </button>
               </div>
 
               {/* Persistence v2: Save / Restore Look + Camera */}
@@ -700,6 +727,14 @@ export function ControlDock({
           className="hover:text-slate-200 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
         >
           RWA+ Disclosure
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={onOpenShortcuts}
+          className="hover:text-slate-200 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
+        >
+          Shortcuts
         </button>
       </footer>
     </div>

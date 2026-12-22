@@ -4,9 +4,11 @@ import { CaptureShareModal } from './components/CaptureShareModal';
 import { ControlDock } from './components/ControlDock';
 import { LegalModal, LegalTopic } from './components/LegalModal';
 import { MilestonesModal } from './components/MilestonesModal';
+import { NftStudioModal } from './components/NftStudioModal';
 import { OnboardingOverlay } from './components/OnboardingOverlay';
 import { RatingPromptModal } from './components/RatingPromptModal';
 import { RelicViewport, RelicViewportHandle } from './components/RelicViewport';
+import { ScreensaverOverlay } from './components/ScreensaverOverlay';
 import { SpatialBlockDrawer } from './components/SpatialBlockDrawer';
 import { TelemetryScorecardModal } from './components/TelemetryScorecardModal';
 import {
@@ -16,6 +18,12 @@ import {
   RELIC_SPECIMENS,
 } from './data/presets';
 import { RelicAudioEngine } from './lib/audioEngine';
+import {
+  deleteNftListing,
+  loadNftListings,
+  NftListingRecord,
+  saveNftListing,
+} from './lib/nftStudio';
 import {
   buildShareableLookUrl,
   loadLookFromStorage,
@@ -77,7 +85,7 @@ export default function App() {
     done: false,
   });
 
-  // Telemetry, Scorecard, Feedback, Retention & Lookbook (Phase 0 & 5)
+  // Telemetry, Scorecard, Feedback, Retention, Lookbook & NFT Listings
   const [telemetry, setTelemetry] = useState<TelemetryData>(() => loadTelemetry());
   const [fpsHistory, setFpsHistory] = useState<number[]>([]);
   const [scorecard, setScorecard] = useState<RatingsScorecard>(() => loadRatingsScorecard());
@@ -86,6 +94,7 @@ export default function App() {
   );
   const [retention, setRetention] = useState<RetentionState>(() => loadRetentionState());
   const [lookbook, setLookbook] = useState<SavedLookEntry[]>(() => loadLookbook());
+  const [nftListings, setNftListings] = useState<NftListingRecord[]>(() => loadNftListings());
 
   // Saved look state (Phase 4)
   const [hasSavedLook, setHasSavedLook] = useState(() => loadLookFromStorage() !== null);
@@ -94,6 +103,7 @@ export default function App() {
   const [selectedBlock, setSelectedBlock] = useState<SpatialBlockId | null>(null);
   const [scorecardOpen, setScorecardOpen] = useState(false);
   const [milestonesOpen, setMilestonesOpen] = useState(false);
+  const [nftStudioOpen, setNftStudioOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [legalTopic, setLegalTopic] = useState<LegalTopic | null>(null);
   const [captureArtifact, setCaptureArtifact] = useState<CaptureArtifact | null>(null);
@@ -101,6 +111,11 @@ export default function App() {
   const [pendingRatingCheck, setPendingRatingCheck] = useState(false);
   const [shutterFlashKey, setShutterFlashKey] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Creative Personal Screensaver state
+  const [screensaverActive, setScreensaverActive] = useState(false);
+  const [screensaverMotion, setScreensaverMotion] = useState(true);
+  const [screensaverAmbientCycle, setScreensaverAmbientCycle] = useState(true);
 
   // Tour & Custom GLB / Fallback preview states
   const [tourState, setTourState] = useState({ active: false, progress: 0 });
@@ -336,6 +351,24 @@ export default function App() {
     [showToast, updateRetention]
   );
 
+  const handleEnterScreensaver = useCallback(() => {
+    setSelectedBlock(null);
+    setScorecardOpen(false);
+    setMilestonesOpen(false);
+    setNftStudioOpen(false);
+    setShortcutsOpen(false);
+    setLegalTopic(null);
+    setScreensaverActive(true);
+    viewportRef.current?.triggerCamera('hero');
+  }, []);
+
+  const handleExitScreensaver = useCallback(() => {
+    setScreensaverActive(false);
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
   const handleCapture = useCallback(() => {
     const dataUrl = viewportRef.current?.capturePng();
     if (!dataUrl) {
@@ -343,7 +376,6 @@ export default function App() {
       return;
     }
 
-    // Phase 3 micro-interaction: camera shutter flash + optional click
     setShutterFlashKey((k) => k + 1);
     audioEngine.playShutterClick();
 
@@ -484,7 +516,7 @@ export default function App() {
     }
   }, [showOnboarding, onboardingSteps]);
 
-  // Phase 2 Full Keyboard Navigation & Shortcuts
+  // Phase 2 + Screensaver Full Keyboard Navigation & Shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -492,6 +524,7 @@ export default function App() {
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
           target.isContentEditable);
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -503,9 +536,14 @@ export default function App() {
       if (inInput) return;
 
       if (e.key === 'Escape') {
+        if (screensaverActive) {
+          handleExitScreensaver();
+          return;
+        }
         setSelectedBlock(null);
         setScorecardOpen(false);
         setMilestonesOpen(false);
+        setNftStudioOpen(false);
         setShortcutsOpen(false);
         setLegalTopic(null);
         if (captureArtifact) handleCloseCaptureModal();
@@ -513,7 +551,10 @@ export default function App() {
       }
 
       const key = e.key.toLowerCase();
-      if (key === 'r') {
+      if (key === 's') {
+        if (screensaverActive) handleExitScreensaver();
+        else handleEnterScreensaver();
+      } else if (key === 'r') {
         handleTriggerCamera('reset');
       } else if (key === 'f') {
         handleTriggerCamera('focus');
@@ -523,7 +564,11 @@ export default function App() {
         setDockCollapsed((c) => !c);
       } else if (e.code === 'Space') {
         e.preventDefault();
-        handleUpdateSettings({ autoRotate: !settings.autoRotate }, 'autoRotate');
+        if (screensaverActive) {
+          setScreensaverMotion((m) => !m);
+        } else {
+          handleUpdateSettings({ autoRotate: !settings.autoRotate }, 'autoRotate');
+        }
       } else if (key >= '1' && key <= '6') {
         const idx = Number(key) - 1;
         const presetId = PRESET_ORDER[idx];
@@ -536,9 +581,12 @@ export default function App() {
   }, [
     captureArtifact,
     handleCloseCaptureModal,
+    handleEnterScreensaver,
+    handleExitScreensaver,
     handleSelectPreset,
     handleTriggerCamera,
     handleUpdateSettings,
+    screensaverActive,
     settings.autoRotate,
     settings.showGrid,
     settings.soundEnabled,
@@ -548,6 +596,13 @@ export default function App() {
     RELIC_SPECIMENS.find((s) => s.id === settings.specimenId) ?? RELIC_SPECIMENS[2];
   const activePreset = PRESETS[settings.preset];
   const unlockedMilestonesCount = milestones.filter((m) => m.unlocked).length;
+  const currentShareUrl = buildShareableLookUrl(
+    settings,
+    viewportRef.current?.getCameraPose() ?? {
+      position: [2.22, 2.74, 4.92],
+      target: [0, 2.18, 0],
+    }
+  );
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#090b10] select-none">
@@ -560,6 +615,8 @@ export default function App() {
         selectedBlock={selectedBlock}
         initialCameraPose={initialUrlState.cameraPose}
         forceFallbackPreview={forceFallbackPreview}
+        screensaverActive={screensaverActive}
+        screensaverMotion={screensaverMotion}
         audioEngine={audioEngine}
         onSelectBlock={handleSelectBlock}
         onUserOrbit={() => setOnboardingSteps((s) => (s.orbited ? s : { ...s, orbited: true }))}
@@ -618,144 +675,170 @@ export default function App() {
         onExitFallbackPreview={() => setForceFallbackPreview(false)}
       />
 
-      {/* Top Bar (Strict 3-Zone Contract: 1-line Brand — 4 Concise Nav Links — 1 Primary Action) */}
-      <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-8 px-4 sm:px-6 h-14 bg-[#090c13]/92 border-b border-slate-800/80">
-        {/* Zone 1: Single text element Brand wordmark */}
-        <a
-          href="#top"
-          onClick={(e) => {
-            e.preventDefault();
-            handleTriggerCamera('hero');
-          }}
-          className="text-sm sm:text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
-        >
-          VannÐiamond XJ Studios
-        </a>
-
-        {/* Zone 2: 4 concise single-line navigation links */}
-        <nav
-          className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-300"
-          aria-label="Viewer workspace navigation"
-        >
-          <button
-            type="button"
-            onClick={() => handleSelectBlock('blueprint')}
-            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            Vault Blueprint
-          </button>
-          <button
-            type="button"
-            onClick={() => setMilestonesOpen(true)}
-            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            Milestones
-          </button>
-          <button
-            type="button"
-            onClick={() => setScorecardOpen(true)}
-            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            Scorecard
-          </button>
-          <button
-            type="button"
-            onClick={() => setShortcutsOpen(true)}
-            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            Shortcuts
-          </button>
-        </nav>
-
-        {/* Zone 3: 1 Primary Action */}
-        <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => setMilestonesOpen(true)}
-            className="md:hidden text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
-          >
-            Milestones
-          </button>
-          <button
-            type="button"
-            onClick={handleCapture}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Camera className="w-3.5 h-3.5" />
-            <span>Capture</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Quiet Unboxed Top-Left Specimen & Retention Metadata Line (Zero-Pill Discipline) */}
-      {!dockCollapsed && (
-        <div className="fixed top-16 left-4 sm:left-6 z-10 pointer-events-none flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
-          <span className="font-mono tabular-nums text-slate-200">{activeSpecimen.indexLabel}</span>
-          <span aria-hidden="true">·</span>
-          <span className="text-slate-200 font-medium">{activeSpecimen.name}</span>
-          <span aria-hidden="true">·</span>
-          <span>{activePreset.storyName}</span>
-          <span className="hidden sm:inline" aria-hidden="true">·</span>
-          <span className="hidden sm:inline font-mono tabular-nums">
-            {retention.currentStreak}d streak · {unlockedMilestonesCount}/{milestones.length} milestones
-          </span>
-        </div>
-      )}
-
-      {/* Phase 2: 10-Second Guided First-Run Onboarding Overlay */}
-      <OnboardingOverlay
-        visible={showOnboarding && loadStage.done && !selectedBlock}
-        hasOrbited={onboardingSteps.orbited}
-        hasTriedPreset={onboardingSteps.preset}
-        hasCaptured={onboardingSteps.captured}
-        onQuickPreset={handleSelectPreset}
-        onQuickCapture={handleCapture}
-        onDismiss={() => {
-          dismissOnboardingForever();
-          setShowOnboarding(false);
-        }}
-      />
-
-      {/* Interactive XR Spatial Block Inspector Drawer */}
-      <SpatialBlockDrawer
-        blockId={selectedBlock}
-        settings={settings}
-        audioEngine={audioEngine}
-        onClose={() => setSelectedBlock(null)}
+      {/* Personal Creative Screensaver Mode */}
+      <ScreensaverOverlay
+        active={screensaverActive}
+        motionEnabled={screensaverMotion}
+        soundEnabled={settings.soundEnabled}
+        ambientCycle={screensaverAmbientCycle}
+        activePreset={settings.preset}
+        sovereignUnlocked={telemetry.actions.captures >= 5}
+        specimenName={activeSpecimen.name}
+        onToggleMotion={() => setScreensaverMotion((m) => !m)}
         onToggleSound={() =>
           handleUpdateSettings({ soundEnabled: !settings.soundEnabled }, 'soundField')
         }
-        onCustodyVerified={() => {
-          updateRetention((r) => (r.hasVerifiedCustody ? r : { ...r, hasVerifiedCustody: true }));
-        }}
+        onToggleAmbientCycle={() => setScreensaverAmbientCycle((c) => !c)}
+        onSelectPreset={handleSelectPreset}
+        onExit={handleExitScreensaver}
       />
 
-      {/* Unified Collapsible Bottom Control Dock + Mobile One-Thumb Bar + Legal Footer */}
-      <ControlDock
-        settings={settings}
-        activeTab={activeTab}
-        collapsed={dockCollapsed}
-        qualityTier={qualityTier}
-        autoDegraded={autoDegraded}
-        captureCount={telemetry.actions.captures}
-        hasSavedLook={hasSavedLook}
-        tourActive={tourState.active}
-        tourProgress={tourState.progress}
-        selectedBlock={selectedBlock}
-        onSetTab={setActiveTab}
-        onToggleCollapsed={() => setDockCollapsed((c) => !c)}
-        onSelectPreset={handleSelectPreset}
-        onUpdateSettings={handleUpdateSettings}
-        onTriggerCamera={handleTriggerCamera}
-        onCapture={handleCapture}
-        onSaveLook={handleSaveLook}
-        onRestoreLook={handleRestoreLook}
-        onShareLook={handleShareLook}
-        onSetQualityTier={handleSetQualityTier}
-        onSelectBlock={handleSelectBlock}
-        onSelectSpecimen={handleSelectSpecimen}
-        onOpenLegal={(topic) => setLegalTopic(topic)}
-      />
+      {/* Standard Studio Chrome (completely hidden in Creative Screensaver Mode) */}
+      {!screensaverActive && (
+        <>
+          {/* Top Bar (Strict 3-Zone Contract: 1-line Brand — 4 Concise Nav Links — 1 Primary Action) */}
+          <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-8 px-4 sm:px-6 h-14 bg-[#090c13]/92 border-b border-slate-800/80">
+            {/* Zone 1: Single text element Brand wordmark */}
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                handleTriggerCamera('hero');
+              }}
+              className="text-sm sm:text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+            >
+              VannÐiamond XJ Studios
+            </a>
+
+            {/* Zone 2: 4 concise single-line navigation links */}
+            <nav
+              className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-300"
+              aria-label="Viewer workspace navigation"
+            >
+              <button
+                type="button"
+                onClick={() => setNftStudioOpen(true)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                NFT Studio
+              </button>
+              <button
+                type="button"
+                onClick={handleEnterScreensaver}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Screensaver
+              </button>
+              <button
+                type="button"
+                onClick={() => setMilestonesOpen(true)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Milestones
+              </button>
+              <button
+                type="button"
+                onClick={() => setScorecardOpen(true)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Scorecard
+              </button>
+            </nav>
+
+            {/* Zone 3: 1 Primary Action */}
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setNftStudioOpen(true)}
+                className="md:hidden text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+              >
+                NFT Studio
+              </button>
+              <button
+                type="button"
+                onClick={handleCapture}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-cyan-400 text-slate-950 hover:bg-cyan-300 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>Capture</span>
+              </button>
+            </div>
+          </header>
+
+          {/* Quiet Unboxed Top-Left Specimen & Retention Metadata Line (Zero-Pill Discipline) */}
+          {!dockCollapsed && (
+            <div className="fixed top-16 left-4 sm:left-6 z-10 pointer-events-none flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
+              <span className="font-mono tabular-nums text-slate-200">{activeSpecimen.indexLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-slate-200 font-medium">{activeSpecimen.name}</span>
+              <span aria-hidden="true">·</span>
+              <span>{activePreset.storyName}</span>
+              <span className="hidden sm:inline" aria-hidden="true">·</span>
+              <span className="hidden sm:inline font-mono tabular-nums">
+                {retention.currentStreak}d streak · {unlockedMilestonesCount}/{milestones.length} milestones
+              </span>
+            </div>
+          )}
+
+          {/* Phase 2: 10-Second Guided First-Run Onboarding Overlay */}
+          <OnboardingOverlay
+            visible={showOnboarding && loadStage.done && !selectedBlock}
+            hasOrbited={onboardingSteps.orbited}
+            hasTriedPreset={onboardingSteps.preset}
+            hasCaptured={onboardingSteps.captured}
+            onQuickPreset={handleSelectPreset}
+            onQuickCapture={handleCapture}
+            onDismiss={() => {
+              dismissOnboardingForever();
+              setShowOnboarding(false);
+            }}
+          />
+
+          {/* Interactive XR Spatial Block Inspector Drawer */}
+          <SpatialBlockDrawer
+            blockId={selectedBlock}
+            settings={settings}
+            audioEngine={audioEngine}
+            onClose={() => setSelectedBlock(null)}
+            onToggleSound={() =>
+              handleUpdateSettings({ soundEnabled: !settings.soundEnabled }, 'soundField')
+            }
+            onCustodyVerified={() => {
+              updateRetention((r) => (r.hasVerifiedCustody ? r : { ...r, hasVerifiedCustody: true }));
+            }}
+          />
+
+          {/* Unified Collapsible Bottom Control Dock + Mobile One-Thumb Bar + Legal Footer */}
+          <ControlDock
+            settings={settings}
+            activeTab={activeTab}
+            collapsed={dockCollapsed}
+            qualityTier={qualityTier}
+            autoDegraded={autoDegraded}
+            captureCount={telemetry.actions.captures}
+            hasSavedLook={hasSavedLook}
+            tourActive={tourState.active}
+            tourProgress={tourState.progress}
+            selectedBlock={selectedBlock}
+            onSetTab={setActiveTab}
+            onToggleCollapsed={() => setDockCollapsed((c) => !c)}
+            onSelectPreset={handleSelectPreset}
+            onUpdateSettings={handleUpdateSettings}
+            onTriggerCamera={handleTriggerCamera}
+            onCapture={handleCapture}
+            onSaveLook={handleSaveLook}
+            onRestoreLook={handleRestoreLook}
+            onShareLook={handleShareLook}
+            onSetQualityTier={handleSetQualityTier}
+            onSelectBlock={handleSelectBlock}
+            onSelectSpecimen={handleSelectSpecimen}
+            onOpenLegal={(topic) => setLegalTopic(topic)}
+            onOpenNftStudio={() => setNftStudioOpen(true)}
+            onEnterScreensaver={handleEnterScreensaver}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+          />
+        </>
+      )}
 
       {/* Phase 1 Staged Loading Overlay ("Preparing Relic…" — zero black-screen load) */}
       {!loadStage.done && (
@@ -796,7 +879,7 @@ export default function App() {
       )}
 
       {/* Transient Subtle Toast Feedback */}
-      {toast && (
+      {toast && !screensaverActive && (
         <div
           className="fixed top-20 right-4 sm:right-6 z-40 rounded-lg bg-[#0d121c]/95 border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-100 shadow-xl"
           role="status"
@@ -805,6 +888,47 @@ export default function App() {
           {toast}
         </div>
       )}
+
+      {/* NFT Motion, Audio & OpenSea Listing Studio Modal */}
+      <NftStudioModal
+        open={nftStudioOpen}
+        settings={settings}
+        audioEngine={audioEngine}
+        listings={nftListings}
+        shareUrl={currentShareUrl}
+        getCanvas={() => viewportRef.current?.getCanvasElement() ?? null}
+        captureSnapshot={() => viewportRef.current?.capturePng() ?? null}
+        getCameraPose={() =>
+          viewportRef.current?.getCameraPose() ?? {
+            position: [2.22, 2.74, 4.92],
+            target: [0, 2.18, 0],
+          }
+        }
+        onClose={() => setNftStudioOpen(false)}
+        onStartOrbitForRecording={() => viewportRef.current?.triggerCamera('tour')}
+        onEnableSoundForRecording={() => {
+          if (!settings.soundEnabled) {
+            handleUpdateSettings({ soundEnabled: true }, 'soundField');
+          }
+        }}
+        onSaveListing={(record) => {
+          setNftListings(saveNftListing(record));
+          updateRetention((r) => (r.hasSharedLook ? r : { ...r, hasSharedLook: true }));
+          showToast(`Saved "${record.title}" to My Listings`);
+        }}
+        onDeleteListing={(id) => {
+          setNftListings(deleteNftListing(id));
+          showToast('Removed NFT listing');
+        }}
+        onUploadGlbToStage={async (file) => {
+          const res = (await viewportRef.current?.loadCustomGlb(file)) ?? {
+            ok: false,
+            message: 'Viewport unavailable',
+          };
+          if (res.ok) setHasCustomGlb(true);
+          return res;
+        }}
+      />
 
       {/* Collector Milestones, Daily Challenge & Personal Lookbook Modal */}
       <MilestonesModal
@@ -864,6 +988,7 @@ export default function App() {
           });
         }}
         onSelectSovereign={() => handleSelectPreset('sovereign')}
+        onOpenNftStudio={() => setNftStudioOpen(true)}
       />
 
       {/* Phase 0 & 4 Ratings Scorecard + Anonymous Telemetry Modal */}
@@ -952,13 +1077,14 @@ export default function App() {
             <div className="mt-4 divide-y divide-slate-800/80 text-xs">
               {[
                 ['Cmd / Ctrl + K', 'Toggle Generative Sound-Field'],
+                ['S', 'Enter / Exit Creative Screensaver'],
                 ['R', 'Reset Camera View'],
                 ['F', 'Focus Hero Relic'],
                 ['G', 'Toggle Spatial Reference Grid'],
-                ['Space', 'Pause / Resume Auto-Rotate'],
+                ['Space', 'Pause / Resume Motion / Auto-Rotate'],
                 ['H', 'Hide / Show Controls (Zen Mode)'],
                 ['1 – 6', 'Switch Lighting Story Presets'],
-                ['Esc', 'Close Active Drawer or Modal'],
+                ['Esc', 'Exit Screensaver or Close Modal'],
               ].map(([keys, desc]) => (
                 <div key={keys} className="flex items-center justify-between py-2.5">
                   <span className="text-slate-300">{desc}</span>

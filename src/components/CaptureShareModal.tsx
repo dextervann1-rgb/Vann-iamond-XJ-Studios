@@ -8,6 +8,7 @@ interface CaptureShareModalProps {
   onClose: () => void;
   onShareTracked: () => void;
   onSelectSovereign: () => void;
+  onOpenNftStudio: () => void;
 }
 
 export function CaptureShareModal({
@@ -15,6 +16,7 @@ export function CaptureShareModal({
   onClose,
   onShareTracked,
   onSelectSovereign,
+  onOpenNftStudio,
 }: CaptureShareModalProps) {
   const [includeSpecStamp, setIncludeSpecStamp] = useState(true);
   const [copiedShare, setCopiedShare] = useState(false);
@@ -211,7 +213,18 @@ export function CaptureShareModal({
               <span>Include RWA+ Museum Spec Bar</span>
             </label>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenNftStudio();
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-slate-900 border border-slate-700 text-cyan-300 hover:border-cyan-400 transition-colors whitespace-nowrap"
+              >
+                <span>Mint / OpenSea</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleShare}

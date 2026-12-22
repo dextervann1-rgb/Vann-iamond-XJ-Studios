@@ -31,6 +31,7 @@ export interface RelicViewportHandle {
   triggerCamera: (action: CameraAction) => void;
   setCameraPose: (pose: CameraPose) => void;
   getCameraPose: () => CameraPose;
+  getCanvasElement: () => HTMLCanvasElement | null;
   capturePng: () => string | null;
   loadCustomGlb: (file: File) => Promise<{ ok: boolean; message: string }>;
   clearCustomGlb: () => void;
@@ -43,6 +44,8 @@ interface RelicViewportProps {
   selectedBlock: SpatialBlockId | null;
   initialCameraPose: CameraPose | null;
   forceFallbackPreview: boolean;
+  screensaverActive?: boolean;
+  screensaverMotion?: boolean;
   audioEngine: RelicAudioEngine;
   onSelectBlock: (id: SpatialBlockId | null) => void;
   onUserOrbit: () => void;
@@ -213,6 +216,9 @@ export const RelicViewport = forwardRef<RelicViewportHandle, RelicViewportProps>
           position: [eng.camera.position.x, eng.camera.position.y, eng.camera.position.z],
           target: [eng.controls.target.x, eng.controls.target.y, eng.controls.target.z],
         };
+      },
+      getCanvasElement(): HTMLCanvasElement | null {
+        return engineRef.current?.renderer.domElement ?? null;
       },
       capturePng(): string | null {
         const eng = engineRef.current;
@@ -794,9 +800,13 @@ export const RelicViewport = forwardRef<RelicViewportHandle, RelicViewportProps>
         currentExploded = THREE.MathUtils.damp(currentExploded, s.exploded, 7.5, dt);
         rig.updateExploded(currentExploded);
 
-        // Gentle relic motion (disabled cleanly in Reduced Motion mode)
-        if (!s.reducedMotion) {
-          const rotSpeed = s.autoRotate ? 0.34 : 0.05;
+        // Gentle relic motion (paused cleanly in Reduced Motion or static Screensaver mode)
+        const ssActive = Boolean(callbacksRef.current.screensaverActive);
+        const ssMotion = callbacksRef.current.screensaverMotion !== false;
+        const allowMotion = !s.reducedMotion && (!ssActive || ssMotion);
+
+        if (allowMotion) {
+          const rotSpeed = ssActive ? 0.28 : s.autoRotate ? 0.34 : 0.05;
           rig.diamondMesh.rotation.y += dt * rotSpeed;
           rig.causticMesh.rotation.z -= dt * (rotSpeed * 0.55);
           rig.acousticCoreMesh.rotation.y -= dt * (rotSpeed * 1.45);
@@ -876,7 +886,15 @@ export const RelicViewport = forwardRef<RelicViewportHandle, RelicViewportProps>
           ) {
             glideActive = false;
           }
-        } else if (s.autoRotate && !s.reducedMotion && !isSoftwareGl) {
+        } else if (ssActive && ssMotion && !s.reducedMotion && !isSoftwareGl) {
+          // Sculptural slow gallery screensaver drift
+          const offset = _tmpVec.copy(camera.position).sub(controls.target);
+          offset.applyAxisAngle(THREE.Object3D.DEFAULT_UP, dt * 0.13);
+          const targetY = 2.65 + Math.sin(elapsed * 0.22) * 0.55;
+          camera.position.x = controls.target.x + offset.x;
+          camera.position.z = controls.target.z + offset.z;
+          camera.position.y = THREE.MathUtils.damp(camera.position.y, targetY, 1.4, dt);
+        } else if (!ssActive && s.autoRotate && !s.reducedMotion && !isSoftwareGl) {
           // Smooth horizontal orbit auto-rotate around target
           const offset = _tmpVec.copy(camera.position).sub(controls.target);
           offset.applyAxisAngle(THREE.Object3D.DEFAULT_UP, dt * 0.16);

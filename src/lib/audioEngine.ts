@@ -81,11 +81,16 @@ export class RelicAudioEngine {
   private lfoGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private analyserBins: Uint8Array<ArrayBuffer> | null = null;
+  private streamDest: MediaStreamAudioDestinationNode | null = null;
   private activeOscs: Array<{ osc: OscillatorNode; gain: GainNode }> = [];
   private chimeTimer: number | null = null;
   private currentPreset: PresetId = 'aurora';
   private enabled = false;
   private harmonicRatio = 1.0;
+
+  public getHarmonicHz(): number {
+    return Math.round(this.harmonicRatio * 528);
+  }
 
   public setHarmonicFrequency(hz: number): void {
     // 528 Hz is baseline ratio 1.0
@@ -130,8 +135,29 @@ export class RelicAudioEngine {
       this.filter.connect(this.masterGain);
       this.masterGain.connect(this.analyser);
       this.analyser.connect(this.ctx.destination);
+
+      if (typeof this.ctx.createMediaStreamDestination === 'function') {
+        this.streamDest = this.ctx.createMediaStreamDestination();
+        this.analyser.connect(this.streamDest);
+      }
     }
     return this.ctx;
+  }
+
+  /**
+   * Returns a live MediaStream carrying the generative sound-field for synchronized
+   * Motion + Audio NFT video recording.
+   */
+  public getAudioStream(preset: PresetId): MediaStream | null {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.streamDest) return null;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    if (!this.enabled) {
+      this.setEnabled(true, preset);
+    }
+    return this.streamDest.stream;
   }
 
   public setEnabled(next: boolean, preset: PresetId): void {
@@ -317,5 +343,83 @@ export class RelicAudioEngine {
       void this.ctx.close();
       this.ctx = null;
     }
+    this.streamDest = null;
   }
+}
+
+/**
+ * Generates a lossless 16-bit PCM .wav audio Blob matching the active preset & harmonic root
+ * so creators can export standalone audio tracks alongside their NFT visual assets.
+ */
+export function synthesizePresetWavBlob(
+  preset: PresetId,
+  harmonicHz = 528,
+  durationSec = 8
+): Blob {
+  const sampleRate = 44100;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  // Standard RIFF WAVE header (mono 16-bit PCM)
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+
+  const profile = SOUND_PROFILES[preset];
+  const ratio = Math.max(0.65, Math.min(1.5, harmonicHz / 528));
+  const freqs = profile.baseFreqs.map((f) => f * ratio);
+  const chimes = (profile.chimeScale ?? []).map((f) => f * ratio);
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    // Smooth fade-in and fade-out for seamless loop feel
+    const envIn = Math.min(1, t / 0.6);
+    const envOut = Math.min(1, (durationSec - t) / 0.8);
+    const env = envIn * envOut;
+
+    const lfo = 0.72 + 0.28 * Math.sin(2 * Math.PI * profile.lfoRate * t);
+    let sample = 0;
+
+    for (let f = 0; f < freqs.length; f++) {
+      const freq = freqs[f] * (1 + (f - 1) * 0.0025);
+      const phase = 2 * Math.PI * freq * t;
+      if (profile.wave === 'triangle') {
+        sample += (2 / Math.PI) * Math.asin(Math.sin(phase));
+      } else {
+        sample += Math.sin(phase);
+      }
+    }
+    sample = (sample / Math.max(1, freqs.length)) * 0.32 * lfo;
+
+    // Sparse crystalline chimes
+    if (chimes.length > 0) {
+      const slot = Math.floor(t / 2.0);
+      const localT = t - slot * 2.0;
+      const note = chimes[slot % chimes.length];
+      const chimeEnv = Math.exp(-localT * 2.6) * Math.min(1, localT / 0.03);
+      sample += Math.sin(2 * Math.PI * note * t) * 0.14 * chimeEnv;
+    }
+
+    const clamped = Math.max(-0.98, Math.min(0.98, sample * env));
+    view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+  }
+
+  return new Blob([buffer], { type: 'audio/wav' });
 }
