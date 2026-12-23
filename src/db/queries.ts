@@ -1,10 +1,12 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
+  DbDeployedContract,
   DbMarketplaceListing,
   DbMarketplaceOffer,
   DbStudioItem,
   DbUser,
+  deployedContracts,
   marketplaceListings,
   marketplaceOffers,
   researchJobs,
@@ -318,3 +320,106 @@ export async function createMarketplaceOffer(input: {
     .returning();
   return row;
 }
+
+// ============================================================================
+// BASE SMART CONTRACT DEPLOYMENTS & PRODUCTION SEAL QUERIES
+// ============================================================================
+
+export async function listDeployedContracts(): Promise<DbDeployedContract[]> {
+  return db
+    .select()
+    .from(deployedContracts)
+    .orderBy(desc(deployedContracts.createdAt))
+    .limit(20);
+}
+
+export async function getActiveDeployedContract(): Promise<DbDeployedContract | null> {
+  const rows = await db
+    .select()
+    .from(deployedContracts)
+    .orderBy(desc(deployedContracts.productionSealed), desc(deployedContracts.createdAt))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function isProductionSealedInDb(): Promise<boolean> {
+  const rows = await db
+    .select({ id: deployedContracts.id })
+    .from(deployedContracts)
+    .where(eq(deployedContracts.productionSealed, true))
+    .limit(1);
+  return rows.length > 0;
+}
+
+export async function createDeployedContract(input: {
+  userId?: number | null;
+  contractName: string;
+  symbol: string;
+  network: string;
+  chainId: number;
+  contractAddress: string;
+  txHash?: string | null;
+  deployerAddress?: string | null;
+  compilerVersion: string;
+  optimizationRuns: number;
+  constructorArgsHex?: string | null;
+  basescanUrl: string;
+  openSeaUrl?: string | null;
+  abiJson?: Array<Record<string, unknown>> | null;
+}): Promise<DbDeployedContract> {
+  const [row] = await db
+    .insert(deployedContracts)
+    .values({
+      userId: input.userId ?? null,
+      contractName: input.contractName,
+      symbol: input.symbol,
+      network: input.network,
+      chainId: input.chainId,
+      contractAddress: input.contractAddress,
+      txHash: input.txHash ?? null,
+      deployerAddress: input.deployerAddress ?? null,
+      compilerVersion: input.compilerVersion,
+      optimizationRuns: input.optimizationRuns,
+      constructorArgsHex: input.constructorArgsHex ?? null,
+      verified: false,
+      basescanUrl: input.basescanUrl,
+      openSeaUrl: input.openSeaUrl ?? null,
+      abiJson: input.abiJson ?? null,
+      productionSealed: false,
+    })
+    .returning();
+  return row;
+}
+
+export async function updateDeployedContractVerification(input: {
+  contractAddress: string;
+  verified: boolean;
+  basescanGuid?: string | null;
+}): Promise<DbDeployedContract | null> {
+  const [row] = await db
+    .update(deployedContracts)
+    .set({
+      verified: input.verified,
+      ...(input.basescanGuid !== undefined ? { basescanGuid: input.basescanGuid } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(deployedContracts.contractAddress, input.contractAddress))
+    .returning();
+  return row ?? null;
+}
+
+export async function setContractProductionSealed(input: {
+  contractAddress: string;
+  sealed: boolean;
+}): Promise<DbDeployedContract | null> {
+  const [row] = await db
+    .update(deployedContracts)
+    .set({
+      productionSealed: input.sealed,
+      updatedAt: new Date(),
+    })
+    .where(eq(deployedContracts.contractAddress, input.contractAddress))
+    .returning();
+  return row ?? null;
+}
+

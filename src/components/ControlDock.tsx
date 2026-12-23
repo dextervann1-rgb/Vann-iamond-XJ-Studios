@@ -25,6 +25,7 @@ import {
   MonitorPlay,
 } from 'lucide-react';
 import { PRESETS, PRESET_ORDER, RELIC_SPECIMENS, SPATIAL_BLOCKS } from '../data/presets';
+import { PublicDeployedContract } from './BaseContractStudioModal';
 import { EcosystemLogoBar } from './BrandLogos';
 import { StudioPlanId } from './PricingModal';
 import {
@@ -81,6 +82,9 @@ interface ControlDockProps {
   onOpenShortcuts: () => void;
   onOpenMilestones: () => void;
   onOpenAiTab: (tab: 'chat' | 'elevenlabs' | 'pinata' | 'vault') => void;
+  onOpenContractStudio: () => void;
+  productionSealed: boolean;
+  activeContract: PublicDeployedContract | null;
   cloudUserLabel?: string | null;
 }
 
@@ -122,6 +126,9 @@ export function ControlDock({
   onOpenShortcuts,
   onOpenMilestones,
   onOpenAiTab,
+  onOpenContractStudio,
+  productionSealed,
+  activeContract,
   cloudUserLabel,
 }: ControlDockProps) {
   const sovereignUnlocked = captureCount >= 5 || activePlan === 'sovereign';
@@ -853,19 +860,39 @@ export function ControlDock({
         <span aria-hidden="true">·</span>
         <button
           type="button"
+          onClick={onOpenContractStudio}
+          className={`underline-offset-2 hover:underline transition-colors whitespace-nowrap ${
+            productionSealed
+              ? 'text-emerald-300 hover:text-emerald-200 font-medium'
+              : 'text-amber-300 hover:text-amber-200 font-medium'
+          }`}
+        >
+          {productionSealed
+            ? activeContract?.verified
+              ? 'BaseScan Verified Contract'
+              : 'Base Contract'
+            : 'Deploy Base .sol (Dev)'}
+        </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
           onClick={onOpenMilestones}
           className="hover:text-slate-200 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
         >
           Milestones
         </button>
-        <span aria-hidden="true">·</span>
-        <button
-          type="button"
-          onClick={onOpenScorecard}
-          className="hover:text-slate-200 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
-        >
-          Scorecard
-        </button>
+        {!productionSealed && (
+          <>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={onOpenScorecard}
+              className="hover:text-slate-200 underline-offset-2 hover:underline transition-colors whitespace-nowrap"
+            >
+              Scorecard
+            </button>
+          </>
+        )}
         <span aria-hidden="true">·</span>
         <button
           type="button"

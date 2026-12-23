@@ -86,8 +86,33 @@ export const marketplaceOffers = pgTable('marketplace_offers', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const deployedContracts = pgTable('deployed_contracts', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  contractName: text('contract_name').notNull(),
+  symbol: text('symbol').notNull(),
+  network: text('network').notNull(), // 'base_mainnet' | 'base_sepolia'
+  chainId: integer('chain_id').notNull(), // 8453 | 84532
+  contractAddress: text('contract_address').notNull(),
+  txHash: text('tx_hash'),
+  deployerAddress: text('deployer_address'),
+  compilerVersion: text('compiler_version').notNull(),
+  optimizationRuns: integer('optimization_runs').default(200).notNull(),
+  constructorArgsHex: text('constructor_args_hex'),
+  verified: boolean('verified').default(false).notNull(),
+  basescanGuid: text('basescan_guid'),
+  basescanUrl: text('basescan_url').notNull(),
+  openSeaUrl: text('open_sea_url'),
+  abiJson: jsonb('abi_json').$type<Array<Record<string, unknown>>>(),
+  productionSealed: boolean('production_sealed').default(false).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export type DbUser = typeof users.$inferSelect;
 export type DbStudioItem = typeof studioItems.$inferSelect;
 export type DbResearchJob = typeof researchJobs.$inferSelect;
 export type DbMarketplaceListing = typeof marketplaceListings.$inferSelect;
 export type DbMarketplaceOffer = typeof marketplaceOffers.$inferSelect;
+export type DbDeployedContract = typeof deployedContracts.$inferSelect;
+

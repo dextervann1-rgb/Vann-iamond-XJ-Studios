@@ -2,6 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Camera, X } from 'lucide-react';
 import { AiHubTab, AiStudioHubModal } from './components/AiStudioHubModal';
+import {
+  BaseContractStudioModal,
+  PublicDeployedContract,
+} from './components/BaseContractStudioModal';
 import { VannDiamondLogo } from './components/BrandLogos';
 import { CaptureShareModal } from './components/CaptureShareModal';
 import { ControlDock } from './components/ControlDock';
@@ -132,6 +136,9 @@ export default function App() {
   const [marketplaceOpen, setMarketplaceOpen] = useState(false);
   const [marketplaceTab, setMarketplaceTab] = useState<'showcase' | 'publish' | 'bids'>('showcase');
   const [pendingTrilogyDraft, setPendingTrilogyDraft] = useState<PublishedTrilogyDraft | null>(null);
+  const [contractStudioOpen, setContractStudioOpen] = useState(false);
+  const [productionSealed, setProductionSealed] = useState(false);
+  const [activeContract, setActiveContract] = useState<PublicDeployedContract | null>(null);
   const [pricingOpen, setPricingOpen] = useState(false);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [aiStudioOpen, setAiStudioOpen] = useState(false);
@@ -261,6 +268,21 @@ export default function App() {
   useEffect(() => {
     return subscribeAuthState((u) => setFirebaseUser(u));
   }, []);
+
+  // Load persisted Base smart contract & production-seal state
+  const refreshContractState = useCallback(() => {
+    void fetch('/api/contracts/state')
+      .then((r) => r.json())
+      .then((d) => {
+        setProductionSealed(Boolean(d.productionSealed));
+        setActiveContract(d.activeContract ?? null);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshContractState();
+  }, [refreshContractState]);
 
   // Listen for Google Maps Platform quota-exceeded events
   useEffect(() => {
@@ -426,6 +448,7 @@ export default function App() {
     setFxStudioOpen(false);
     setTrilogyOpen(false);
     setMarketplaceOpen(false);
+    setContractStudioOpen(false);
     setPricingOpen(false);
     setWalletModalOpen(false);
     setAiStudioOpen(false);
@@ -633,6 +656,7 @@ export default function App() {
         setFxStudioOpen(false);
         setTrilogyOpen(false);
         setMarketplaceOpen(false);
+        setContractStudioOpen(false);
         setPricingOpen(false);
         setWalletModalOpen(false);
         setAiStudioOpen(false);
@@ -995,6 +1019,9 @@ export default function App() {
               setAiStudioTab(tab);
               setAiStudioOpen(true);
             }}
+            onOpenContractStudio={() => setContractStudioOpen(true)}
+            productionSealed={productionSealed}
+            activeContract={activeContract}
             cloudUserLabel={
               firebaseUser?.displayName?.split(' ')[0] ??
               firebaseUser?.email?.split('@')[0] ??
@@ -1238,9 +1265,9 @@ export default function App() {
         onOpenNftStudio={() => setNftStudioOpen(true)}
       />
 
-      {/* Phase 0 & 4 Ratings Scorecard + Anonymous Telemetry Modal */}
+      {/* Phase 0 & 4 Ratings Scorecard + Anonymous Telemetry Modal (Dev Only — hidden when production sealed) */}
       <TelemetryScorecardModal
-        open={scorecardOpen}
+        open={scorecardOpen && !productionSealed}
         telemetry={telemetry}
         fpsHistory={fpsHistory}
         scorecard={scorecard}
@@ -1389,6 +1416,18 @@ export default function App() {
           setVaultMapOpen(true);
         }}
         onClose={() => setMarketplaceOpen(false)}
+        onToast={showToast}
+      />
+
+      {/* Base Mainnet Smart Contract Studio (Dev Audit/Compile/Deploy -> Production Seal) */}
+      <BaseContractStudioModal
+        open={contractStudioOpen}
+        productionSealed={productionSealed}
+        activeContract={activeContract}
+        wallet={wallet}
+        onOpenWalletConnect={() => setWalletModalOpen(true)}
+        onContractStateChanged={refreshContractState}
+        onClose={() => setContractStudioOpen(false)}
         onToast={showToast}
       />
 

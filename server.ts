@@ -22,15 +22,27 @@ import {
   type AuthenticatedRequest,
 } from './src/middleware/auth.ts';
 import {
+  createDeployedContract,
   createMarketplaceListing,
   createMarketplaceOffer,
   createStudioItem,
   deleteStudioItemForUser,
+  getActiveDeployedContract,
+  isProductionSealedInDb,
+  listDeployedContracts,
   listMarketplaceState,
   listStudioItemsForUser,
+  setContractProductionSealed,
+  updateDeployedContractVerification,
   updateMarketplaceListingPriceOrStatus,
   upsertResearchJob,
 } from './src/db/queries.ts';
+import {
+  auditSoliditySource,
+  checkBaseScanVerificationStatus,
+  compileSoliditySource,
+  submitBaseScanVerification,
+} from './src/server/solidityService.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 3000);
@@ -103,13 +115,29 @@ app.use(express.json({ limit: '15mb' }));
 // INTEGRATION STATUS & CLOUD SQL VAULT ROUTES
 // ============================================================================
 
-app.get('/api/integrations/status', (_req: Request, res: Response) => {
+app.get('/api/integrations/status', async (_req: Request, res: Response) => {
+  let sealed = false;
+  try {
+    sealed = await isProductionSealedInDb();
+  } catch {
+    sealed = false;
+  }
+  if (sealed) {
+    res.json({
+      productionSealed: true,
+      geminiConfigured: isGeminiConfigured(),
+      pinataGateway: getSanitizedPinataGateway(),
+    });
+    return;
+  }
   res.json({
+    productionSealed: false,
     geminiConfigured: isGeminiConfigured(),
     elevenLabsConfigured: Boolean(process.env.ELEVENLABS_API_KEY?.trim()),
     pinataConfigured: Boolean(process.env.PINATA_JWT?.trim()),
     pinataGateway: getSanitizedPinataGateway(),
     cloudSqlConfigured: Boolean(process.env.SQL_HOST && process.env.SQL_DB_NAME),
+    basescanConfigured: Boolean(process.env.BASESCAN_API_KEY?.trim()),
   });
 });
 
@@ -402,6 +430,312 @@ app.post('/api/marketplace/offers', optionalAuth, async (req: AuthenticatedReque
   } catch (err) {
     console.error('POST /api/marketplace/offers failed:', err instanceof Error ? err.message : err);
     res.status(500).json({ error: 'Unable to place floor bid right now.' });
+  }
+});
+
+// ============================================================================
+// BASE SMART CONTRACT STUDIO (DEV AUDIT / COMPILE / BASESCAN VERIFY / SEAL)
+// ============================================================================
+
+const EVM_ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
+const TX_HASH_RE = /^0x[a-fA-F0-9]{64}$/;
+
+function sanitizePublicContract(row: Awaited<ReturnType<typeof getActiveDeployedContract>>) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    contractName: row.contractName,
+    symbol: row.symbol,
+    network: row.network,
+    chainId: row.chainId,
+    contractAddress: row.contractAddress,
+    txHash: row.txHash,
+    verified: row.verified,
+    basescanUrl: row.basescanUrl,
+    openSeaUrl: row.openSeaUrl,
+    productionSealed: row.productionSealed,
+    createdAt: row.createdAt,
+  };
+}
+
+app.get('/api/contracts/state', async (_req: Request, res: Response) => {
+  try {
+    const [activeContract, deployments] = await Promise.all([
+      getActiveDeployedContract(),
+      listDeployedContracts(),
+    ]);
+    const productionSealed = deployments.some((d) => d.productionSealed);
+
+    if (productionSealed) {
+      // Production sealed: strip all dev flags, constructor internals, GUIDs, and ABIs from public response
+      res.json({
+        productionSealed: true,
+        activeContract: sanitizePublicContract(activeContract),
+        deployments: deployments.filter((d) => d.productionSealed).map(sanitizePublicContract),
+      });
+      return;
+    }
+
+    res.json({
+      productionSealed: false,
+      basescanConfigured: Boolean(process.env.BASESCAN_API_KEY?.trim()),
+      activeContract,
+      deployments,
+    });
+  } catch (err) {
+    console.error('GET /api/contracts/state failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Unable to load Base contract state.' });
+  }
+});
+
+app.post('/api/contracts/audit', async (req: Request, res: Response) => {
+  try {
+    if (await isProductionSealedInDb()) {
+      res.status(403).json({ error: 'Production mode is sealed. Dev contract auditing is disabled.' });
+      return;
+    }
+    const { source } = req.body ?? {};
+    if (typeof source !== 'string' || source.trim().length === 0) {
+      res.status(400).json({ error: 'Solidity source code is required.' });
+      return;
+    }
+    const report = auditSoliditySource(source);
+    res.json({ report });
+  } catch (err) {
+    console.error('POST /api/contracts/audit failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Unable to audit Solidity contract.' });
+  }
+});
+
+app.post('/api/contracts/compile', async (req: Request, res: Response) => {
+  try {
+    if (await isProductionSealedInDb()) {
+      res.status(403).json({ error: 'Production mode is sealed. Dev contract compilation is disabled.' });
+      return;
+    }
+    const { source, contractName, optimizationRuns } = req.body ?? {};
+    if (typeof source !== 'string' || source.trim().length === 0) {
+      res.status(400).json({ error: 'Solidity source code is required.' });
+      return;
+    }
+    const result = compileSoliditySource(
+      source,
+      typeof contractName === 'string' ? contractName.trim() : undefined,
+      typeof optimizationRuns === 'number' ? optimizationRuns : 200
+    );
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('POST /api/contracts/compile failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Solidity compilation failed.' });
+  }
+});
+
+app.post('/api/contracts/deployments', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (await isProductionSealedInDb()) {
+      res.status(403).json({ error: 'Production mode is sealed.' });
+      return;
+    }
+    const body = req.body ?? {};
+    const contractAddress = typeof body.contractAddress === 'string' ? body.contractAddress.trim() : '';
+    if (!EVM_ADDRESS_RE.test(contractAddress)) {
+      res.status(400).json({ error: 'Valid 0x EVM contract address is required.' });
+      return;
+    }
+    const chainId = Number(body.chainId) === 84532 ? 84532 : 8453;
+    const network = chainId === 84532 ? 'base_sepolia' : 'base_mainnet';
+    const txHash =
+      typeof body.txHash === 'string' && TX_HASH_RE.test(body.txHash.trim())
+        ? body.txHash.trim()
+        : null;
+    const deployerAddress =
+      typeof body.deployerAddress === 'string' && EVM_ADDRESS_RE.test(body.deployerAddress.trim())
+        ? body.deployerAddress.trim()
+        : null;
+
+    const explorerBase = chainId === 84532 ? 'https://sepolia.basescan.org' : 'https://basescan.org';
+    const basescanUrl = `${explorerBase}/address/${contractAddress}#code`;
+    const openSeaUrl =
+      chainId === 84532
+        ? `https://testnets.opensea.io/assets/base-sepolia/${contractAddress}`
+        : `https://opensea.io/assets/base/${contractAddress}`;
+
+    const deployment = await createDeployedContract({
+      userId: req.dbUser?.id ?? null,
+      contractName:
+        typeof body.contractName === 'string' && body.contractName.trim()
+          ? body.contractName.trim().slice(0, 120)
+          : 'VannDiamondBaseRelics',
+      symbol:
+        typeof body.symbol === 'string' && body.symbol.trim()
+          ? body.symbol.trim().slice(0, 24)
+          : 'VXJR',
+      network,
+      chainId,
+      contractAddress,
+      txHash,
+      deployerAddress,
+      compilerVersion:
+        typeof body.compilerVersion === 'string' && body.compilerVersion.trim()
+          ? body.compilerVersion.trim().slice(0, 80)
+          : 'v0.8.28+commit.7893614a',
+      optimizationRuns: Math.max(1, Math.min(100_000, Number(body.optimizationRuns) || 200)),
+      constructorArgsHex:
+        typeof body.constructorArgsHex === 'string'
+          ? body.constructorArgsHex.replace(/^0x/i, '').slice(0, 4000)
+          : null,
+      basescanUrl,
+      openSeaUrl,
+      abiJson: Array.isArray(body.abi) ? body.abi.slice(0, 200) : null,
+    });
+
+    res.status(201).json({ deployment });
+  } catch (err) {
+    console.error('POST /api/contracts/deployments failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Unable to save Base contract deployment.' });
+  }
+});
+
+app.post('/api/contracts/verify-basescan', async (req: Request, res: Response) => {
+  try {
+    if (await isProductionSealedInDb()) {
+      res.status(403).json({ error: 'Production mode is sealed.' });
+      return;
+    }
+    const body = req.body ?? {};
+    const contractAddress = typeof body.contractAddress === 'string' ? body.contractAddress.trim() : '';
+    if (!EVM_ADDRESS_RE.test(contractAddress)) {
+      res.status(400).json({ error: 'Valid 0x contract address is required.' });
+      return;
+    }
+    const sourceCode = typeof body.sourceCode === 'string' ? body.sourceCode : '';
+    if (!sourceCode.trim()) {
+      res.status(400).json({ error: 'Solidity source code is required for BaseScan verification.' });
+      return;
+    }
+    const chainId: 8453 | 84532 = Number(body.chainId) === 84532 ? 84532 : 8453;
+    const contractName =
+      typeof body.contractName === 'string' && body.contractName.trim()
+        ? body.contractName.trim().slice(0, 120)
+        : 'VannDiamondBaseRelics';
+    const compilerVersion =
+      typeof body.compilerVersion === 'string' && body.compilerVersion.trim()
+        ? body.compilerVersion.trim().slice(0, 80)
+        : 'v0.8.28+commit.7893614a';
+    const optimizationRuns = Math.max(1, Math.min(100_000, Number(body.optimizationRuns) || 200));
+    const constructorArgsHex =
+      typeof body.constructorArgsHex === 'string' ? body.constructorArgsHex.trim() : '';
+
+    const result = await submitBaseScanVerification({
+      chainId,
+      contractAddress,
+      contractName,
+      sourceCode,
+      compilerVersion,
+      optimizationRuns,
+      constructorArgsHex,
+    });
+
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+
+    await updateDeployedContractVerification({
+      contractAddress,
+      verified: false,
+      basescanGuid: result.guid,
+    });
+
+    res.json(result);
+  } catch (err) {
+    console.error('POST /api/contracts/verify-basescan failed:', err instanceof Error ? err.message : err);
+    res.status(502).json({ error: 'BaseScan verification request failed.' });
+  }
+});
+
+app.get('/api/contracts/verify-status', async (req: Request, res: Response) => {
+  try {
+    const guid = typeof req.query.guid === 'string' ? req.query.guid.trim() : '';
+    const contractAddress =
+      typeof req.query.contractAddress === 'string' ? req.query.contractAddress.trim() : '';
+    const chainId: 8453 | 84532 = Number(req.query.chainId) === 84532 ? 84532 : 8453;
+    if (!guid) {
+      res.status(400).json({ error: 'Verification GUID is required.' });
+      return;
+    }
+    const result = await checkBaseScanVerificationStatus(chainId, guid);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    if (result.verified && EVM_ADDRESS_RE.test(contractAddress)) {
+      await updateDeployedContractVerification({
+        contractAddress,
+        verified: true,
+      });
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('GET /api/contracts/verify-status failed:', err instanceof Error ? err.message : err);
+    res.status(502).json({ error: 'Unable to check BaseScan verification status.' });
+  }
+});
+
+app.post('/api/contracts/mark-verified', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (await isProductionSealedInDb()) {
+      res.status(403).json({ error: 'Production mode is sealed.' });
+      return;
+    }
+    const contractAddress =
+      typeof req.body?.contractAddress === 'string' ? req.body.contractAddress.trim() : '';
+    if (!EVM_ADDRESS_RE.test(contractAddress)) {
+      res.status(400).json({ error: 'Valid 0x contract address is required.' });
+      return;
+    }
+    const updated = await updateDeployedContractVerification({
+      contractAddress,
+      verified: true,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Deployment record not found.' });
+      return;
+    }
+    res.json({ deployment: updated });
+  } catch (err) {
+    console.error('POST /api/contracts/mark-verified failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Unable to update verification flag.' });
+  }
+});
+
+app.post('/api/contracts/seal', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const contractAddress =
+      typeof req.body?.contractAddress === 'string' ? req.body.contractAddress.trim() : '';
+    if (!EVM_ADDRESS_RE.test(contractAddress)) {
+      res.status(400).json({ error: 'Deploy and register a valid 0x contract address before sealing production.' });
+      return;
+    }
+    const updated = await setContractProductionSealed({
+      contractAddress,
+      sealed: true,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Deployed contract record not found.' });
+      return;
+    }
+    res.json({
+      productionSealed: true,
+      activeContract: sanitizePublicContract(updated),
+    });
+  } catch (err) {
+    console.error('POST /api/contracts/seal failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Unable to seal production mode.' });
   }
 });
 
